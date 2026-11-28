@@ -31,6 +31,6 @@ public class ReportUpdateBody {
     @Schema(description = "备注")
     private String note;
 
-    @Schema(description = "文件ID列表；省略不改")
+    @Schema(description = "文件ID列表；省略不改，空列表移除所有图片")
     private List<String> fileIds;
 }

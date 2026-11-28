@@ -34,6 +34,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 产检服务实现
@@ -122,7 +123,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
             replaceDetail(checkup.getId(), PregnancyConstants.DETAIL_PREPARATION, body.getPreparations());
         }
         PregCheckup saved = checkupMapper.selectById(checkup.getId());
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        if (appointmentDate != null) {
+            syncAppointmentTodo(saved);
+        }
         scheduleReminders(saved);
         return toVO(saved, true);
     }
@@ -178,7 +181,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
             bumpVersion(id);
         }
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         return toVO(saved, true);
     }
 
@@ -250,7 +253,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
             throw PregnancyException.versionConflict();
         }
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         scheduleReminders(saved);
         return toVO(saved, true);
     }
@@ -277,7 +280,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         // 撤销预约后不再发送预约提醒
         taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         return toVO(saved, true);
     }
 
@@ -304,7 +307,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         // 完成后取消不再需要的提醒
         taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         return toVO(saved, true);
     }
 
@@ -326,7 +329,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
             throw PregnancyException.versionConflict();
         }
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         return toVO(saved, true);
     }
 
@@ -348,8 +351,23 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         // 取消整次计划不删除报告与费用，但不再发送提醒
         taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
-        syncCheckupTodos(saved, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
+        syncAppointmentTodo(saved);
         return toVO(saved, true);
+    }
+
+    /** 软删产检，保留独立保存的报告并解除关联。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long id, Integer version) {
+        accessGuard.requireWritable();
+        requireVersion(version);
+        requireCheckup(id);
+        if (checkupMapper.logicalDelete(id, version, SecurityUtils.getUsername()) == 0) {
+            throw PregnancyException.versionConflict();
+        }
+        reportMapper.detachCheckup(id);
+        todoMapper.hideAppointmentTodo(id);
+        taskService.cancelRemindersFor(id);
     }
 
     @Override
@@ -384,7 +402,6 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
             insertDetail(checkup.getId(), PregnancyConstants.DETAIL_ITEM, seed.path("items"));
             insertDetail(checkup.getId(), PregnancyConstants.DETAIL_PREPARATION,
                     seed.path("preparations"));
-            syncCheckupTodos(checkup, PregnancyConfig.dueDate(), PregnancyTimeUtils.businessToday());
             created++;
         }
         return created;
@@ -480,40 +497,36 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
     }
 
-    /** 定期核对已有计划及末次月经变更。 */
+    /** 补齐旧版本已保存的实际预约，跳过已有待办和已删除的待办。 */
     @Override
     @Scheduled(initialDelay = 30_000L, fixedDelay = 300_000L)
     @Transactional(rollbackFor = Exception.class)
-    public void reconcileCheckupTodos() {
-        LocalDate dueDate = PregnancyConfig.dueDate();
-        LocalDate today = PregnancyTimeUtils.businessToday();
-        for (PregCheckup checkup : checkupMapper.selectListForUpdate()) {
-            syncCheckupTodos(checkup, dueDate, today);
+    public void reconcileAppointmentTodos() {
+        for (PregCheckup checkup : checkupMapper.selectBookedWithoutTodoForUpdate()) {
+            syncAppointmentTodo(checkup);
         }
     }
 
-    /** 同步默认待办，保留已完成和主动删除的历史。 */
-    private void syncCheckupTodos(PregCheckup checkup, LocalDate dueDate, LocalDate today) {
-        List<LocalDate> dates = checkupTodoDates(checkup, dueDate).stream()
-                .filter(date -> !date.isBefore(today)).toList();
-        todoMapper.hideObsoleteCheckupTodos(checkup.getId(), today, dates);
-        if (!dates.isEmpty()) todoMapper.putCheckupTodos(checkup.getId(), checkup.getTitle(), dates);
-    }
-
-    /** 建议窗口按末次月经划分孕周；手填日期和不足一周的窗口使用其建议日。 */
-    private List<LocalDate> checkupTodoDates(PregCheckup checkup, LocalDate dueDate) {
-        if (!PregnancyConstants.CHECKUP_PLANNED.equals(checkup.getStatus())) return List.of();
-        if (checkup.getSuggestedDate() != null) return List.of(checkup.getSuggestedDate());
-        if (dueDate == null || checkup.getSuggestStartDay() == null) return List.of();
-        int start = checkup.getSuggestStartDay();
-        int lastDay = PregnancyConstants.GROWTH_WEEK_MAX * 7 + 6;
-        int end = Math.min(checkup.getSuggestEndDay() == null ? start : checkup.getSuggestEndDay(), lastDay);
-        if (start > end) return List.of();
-        List<LocalDate> dates = new ArrayList<>();
-        for (int day = start + (7 - start % 7) % 7; day <= end; day += 7) {
-            dates.add(GestationUtils.dateOfGestationalDay(dueDate, day));
+    /** 在锁定产检的事务中同步唯一预约待办，建议日期仅用于日历展示。 */
+    private void syncAppointmentTodo(PregCheckup checkup) {
+        Long id = checkup.getId();
+        LocalDate date = checkup.getAppointmentDate();
+        LocalTime time = checkup.getAppointmentTime();
+        if (!PregnancyConstants.CHECKUP_BOOKED.equals(checkup.getStatus()) || date == null) {
+            todoMapper.hideAppointmentTodo(id);
+            return;
         }
-        return dates.isEmpty() ? List.of(GestationUtils.dateOfGestationalDay(dueDate, start)) : dates;
+        var existing = todoMapper.selectAppointmentTodoForUpdate(id);
+        if (existing == null) {
+            todoMapper.insertAppointmentTodo(id, checkup.getTitle(), date, time);
+            return;
+        }
+        boolean moved = !date.equals(existing.getDueDate()) || !Objects.equals(time, existing.getDueTime());
+        if ("2".equals(existing.getDelFlag()) && !moved) {
+            return;
+        }
+        todoMapper.updateAppointmentTodo(existing.getId(), checkup.getTitle(), date, time,
+                moved || "3".equals(existing.getDelFlag()));
     }
 
     /**

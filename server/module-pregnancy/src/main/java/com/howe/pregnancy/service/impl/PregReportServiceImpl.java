@@ -4,7 +4,6 @@ import com.github.pagehelper.PageInfo;
 import com.howe.common.utils.PageUtils;
 import com.howe.common.utils.SecurityUtils;
 import com.howe.pregnancy.constant.PregnancyConstants;
-import com.howe.pregnancy.domain.PregCheckup;
 import com.howe.pregnancy.domain.PregDietRecord;
 import com.howe.pregnancy.domain.PregFile;
 import com.howe.pregnancy.domain.PregReport;
@@ -92,18 +91,9 @@ public class PregReportServiceImpl implements IPregReportService {
             throw PregnancyException.futureRecord("报告日期");
         }
         Long checkupId = parseOptionalId(body.getCheckupId());
-        if (checkupId != null) {
-            PregCheckup checkup = checkupMapper.selectById(checkupId);
-            if (checkup == null) {
-                throw PregnancyException.notFound();
-            }
-        }
         List<Long> fileIds = parseFileIds(body.getFileIds());
-        if (fileIds.isEmpty()) {
-            throw PregnancyException.invalid("报告至少需要 1 张原图");
-        }
         String hash = RequestHashUtils.hash(body.getName(), body.getReportDate(), body.getCheckupId(),
-                body.getNote(), body.getFileIds());
+                body.getNote(), fileIds.isEmpty() ? List.of() : body.getFileIds());
 
         PregReport existing = reportMapper.selectByRequest(actor, requestId);
         if (existing != null) {
@@ -114,6 +104,9 @@ public class PregReportServiceImpl implements IPregReportService {
                 throw PregnancyException.requestConsumed(requestId);
             }
             return toReportVO(existing);
+        }
+        if (checkupId != null && checkupMapper.selectByIdForUpdate(checkupId) == null) {
+            throw PregnancyException.notFound();
         }
 
         PregReport report = new PregReport();
@@ -126,7 +119,9 @@ public class PregReportServiceImpl implements IPregReportService {
         report.setRequestHash(hash);
         report.setCreateBy(SecurityUtils.getUsername());
         reportMapper.insert(report);
-        fileService.bind(PregnancyConstants.FILE_OWNER_REPORT, report.getId(), fileIds);
+        if (!fileIds.isEmpty()) {
+            fileService.bind(PregnancyConstants.FILE_OWNER_REPORT, report.getId(), fileIds);
+        }
         return toReportVO(reportMapper.selectById(report.getId()));
     }
 
@@ -156,7 +151,7 @@ public class PregReportServiceImpl implements IPregReportService {
         }
         if (body.getCheckupId() != null) {
             Long checkupId = parseOptionalId(body.getCheckupId());
-            if (checkupId != null && checkupMapper.selectById(checkupId) == null) {
+            if (checkupId != null && checkupMapper.selectByIdForUpdate(checkupId) == null) {
                 throw PregnancyException.notFound();
             }
             report.setCheckupId(checkupId);
@@ -171,11 +166,7 @@ public class PregReportServiceImpl implements IPregReportService {
         }
         // 省略 fileIds 不改关联；显式传列表则原子替换
         if (body.getFileIds() != null) {
-            List<Long> fileIds = parseFileIds(body.getFileIds());
-            if (fileIds.isEmpty()) {
-                throw PregnancyException.invalid("报告至少需要 1 张原图");
-            }
-            fileService.bind(PregnancyConstants.FILE_OWNER_REPORT, id, fileIds);
+            fileService.bind(PregnancyConstants.FILE_OWNER_REPORT, id, parseFileIds(body.getFileIds()));
         }
         return toReportVO(reportMapper.selectById(id));
     }

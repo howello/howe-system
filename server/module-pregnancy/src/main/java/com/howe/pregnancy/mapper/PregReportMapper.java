@@ -70,6 +70,9 @@ public interface PregReportMapper {
      */
     int logicalDelete(@Param("id") Long id, @Param("version") Integer version);
 
+    /** 解除已删除产检与独立报告的关联。 */
+    int detachCheckup(@Param("checkupId") Long checkupId);
+
     /**
      * 解除测量与报告的关联
      *

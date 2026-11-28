@@ -36,7 +36,7 @@ public class ReportSaveBody {
     @Size(max = 2000, message = "备注长度不能超过2000")
     private String note;
 
-    @Schema(description = "文件ID列表，顺序即展示顺序")
+    @Schema(description = "选填文件ID列表，顺序即展示顺序")
     private List<String> fileIds;
 
     @Schema(description = "版本号，编辑时必填")

@@ -31,10 +31,15 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         t.create_by, t.create_time, t.update_by, t.update_time, t.remark, t.del_flag
     </sql>
 
+    <!-- 旧建议待办填有窗口日期，仅保留存量数据。 -->
+    <sql id="visibleTodo">
+        t.del_flag = '0' and t.checkup_occurrence_date is null
+    </sql>
+
     <select id="selectList" resultMap="TodoResult">
         select <include refid="selectTodoColumns"/>
         from preg_todo t
-        where t.del_flag = '0'
+        where <include refid="visibleTodo"/>
         <if test="done != null">
             and t.done = #{done}
         </if>
@@ -50,7 +55,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <select id="selectById" resultMap="TodoResult">
         select <include refid="selectTodoColumns"/>
         from preg_todo t
-        where t.id = #{id} and t.del_flag = '0'
+        where t.id = #{id} and <include refid="visibleTodo"/>
     </select>
 
     <select id="selectByRequest" resultMap="TodoResult">
@@ -71,25 +76,35 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         )
     </insert>
 
-    <insert id="putCheckupTodos">
-        insert into preg_todo (title, due_date, checkup_id, checkup_occurrence_date, create_by, create_time)
-        values
-        <foreach collection="dates" item="date" separator=",">
-            (left(concat('安排产检 · ', #{title}), 200), #{date}, #{checkupId}, #{date}, 'system', now(3))
-        </foreach>
-        on duplicate key update
-            version = if(del_flag = '3', version + 1, version),
-            del_flag = if(del_flag = '3', '0', del_flag)
+    <select id="selectAppointmentTodoForUpdate" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.checkup_id = #{checkupId} and t.checkup_occurrence_date is null
+        for update
+    </select>
+
+    <insert id="insertAppointmentTodo">
+        insert into preg_todo (title, due_date, due_time, checkup_id, create_by, create_time)
+        values (left(concat('产检预约 · ', #{title}), 200), #{date}, #{time}, #{checkupId}, 'system', now(3))
     </insert>
 
-    <update id="hideObsoleteCheckupTodos">
+    <update id="updateAppointmentTodo">
+        update preg_todo set title = left(concat('产检预约 · ', #{title}), 200),
+            due_date = #{date}, due_time = #{time}, del_flag = '0',
+            <if test="resetDone">
+                done = 0, done_at = null, done_by = null,
+            </if>
+            <if test="time == null">
+                repeat_daily = 0,
+            </if>
+            version = version + 1, update_time = now(3)
+        where id = #{id} and (del_flag != '0' or due_date != #{date} or not (due_time &lt;=> #{time})
+            or binary title != binary left(concat('产检预约 · ', #{title}), 200))
+    </update>
+
+    <update id="hideAppointmentTodo">
         update preg_todo set del_flag = '3', version = version + 1, update_time = now(3)
-        where checkup_id = #{checkupId} and del_flag = '0' and done = 0
-          and checkup_occurrence_date &gt;= #{today}
-        <if test="dates != null and !dates.isEmpty()">
-            and checkup_occurrence_date not in
-            <foreach collection="dates" item="date" open="(" separator="," close=")">#{date}</foreach>
-        </if>
+        where checkup_id = #{checkupId} and checkup_occurrence_date is null and del_flag = '0'
     </update>
 
     <update id="update" parameterType="com.howe.pregnancy.domain.PregTodo">
@@ -105,7 +120,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             version     = version + 1,
             update_by   = #{updateBy},
             update_time = now(3)
-        where id = #{id} and version = #{version} and del_flag = '0'
+        where id = #{id} and version = #{version} and del_flag = '0' and checkup_occurrence_date is null
     </update>
 
     <update id="logicalDelete">
@@ -114,13 +129,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             version     = version + 1,
             update_by   = #{updateBy},
             update_time = now(3)
-        where id = #{id} and version = #{version} and del_flag = '0'
+        where id = #{id} and version = #{version} and del_flag = '0' and checkup_occurrence_date is null
     </update>
 
     <select id="selectByDay" resultMap="TodoResult">
         select <include refid="selectTodoColumns"/>
         from preg_todo t
-        where t.due_date = #{dueDate} and t.del_flag = '0'
+        where t.due_date = #{dueDate} and <include refid="visibleTodo"/>
         order by t.done asc, t.due_time asc, t.id asc
     </select>
 
@@ -129,7 +144,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         from preg_todo t
         where t.due_date &gt;= #{from}
           and t.due_date &lt;= #{to}
-          and t.del_flag = '0'
+          and <include refid="visibleTodo"/>
         group by t.due_date
     </select>
 

@@ -109,6 +109,9 @@ public class CalendarDayVO {
 
         @Schema(description = "医院")
         private String hospital;
+
+        @Schema(description = "产检版本")
+        private Integer version;
     }
 
     /**
@@ -126,6 +129,9 @@ public class CalendarDayVO {
 
         @Schema(description = "图片数量")
         private Integer fileCount;
+
+        @Schema(description = "报告版本")
+        private Integer version;
     }
 
     /**
@@ -146,6 +152,9 @@ public class CalendarDayVO {
 
         @Schema(description = "时刻")
         private String dueTime;
+
+        @Schema(description = "待办版本")
+        private Integer version;
     }
 
     /**

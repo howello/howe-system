@@ -4,6 +4,7 @@ import com.howe.pregnancy.domain.PregTodo;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 
@@ -49,13 +50,20 @@ public interface PregTodoMapper {
      */
     int insert(PregTodo todo);
 
-    /** 插入或恢复产检默认待办，保留已完成、用户删除及用户编辑的记录。 */
-    int putCheckupTodos(@Param("checkupId") Long checkupId, @Param("title") String title,
-                        @Param("dates") List<LocalDate> dates);
+    /** 锁定预约待办，含隐藏及用户删除的记录。 */
+    PregTodo selectAppointmentTodoForUpdate(@Param("checkupId") Long checkupId);
 
-    /** 隐藏不再符合产检计划的未完成默认待办。 */
-    int hideObsoleteCheckupTodos(@Param("checkupId") Long checkupId, @Param("today") LocalDate today,
-                                @Param("dates") List<LocalDate> dates);
+    /** 为实际预约创建待办。 */
+    int insertAppointmentTodo(@Param("checkupId") Long checkupId, @Param("title") String title,
+                              @Param("date") LocalDate date, @Param("time") LocalTime time);
+
+    /** 同步实际预约的标题和时刻，改期时重置完成状态。 */
+    int updateAppointmentTodo(@Param("id") Long id, @Param("title") String title,
+                              @Param("date") LocalDate date, @Param("time") LocalTime time,
+                              @Param("resetDone") boolean resetDone);
+
+    /** 预约结束或撤销时隐藏关联待办。 */
+    int hideAppointmentTodo(@Param("checkupId") Long checkupId);
 
     /**
      * 按版本更新

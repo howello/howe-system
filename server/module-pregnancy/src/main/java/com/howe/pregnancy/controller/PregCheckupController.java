@@ -93,6 +93,15 @@ public class PregCheckupController extends BaseController {
         return success(checkupService.update(id, body));
     }
 
+    /** 按当前版本删除产检。 */
+    @Operation(summary = "删除产检", description = "软删除产检，移除预约待办和提醒，并解除关联报告")
+    @Log(title = "孕期产检", businessType = BusinessType.DELETE)
+    @DeleteMapping("/{id}")
+    public AjaxResult remove(@PathVariable("id") Long id, @RequestParam("version") Integer version) {
+        checkupService.delete(id, version);
+        return success();
+    }
+
     /**
      * 保存预约
      *

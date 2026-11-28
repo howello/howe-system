@@ -123,6 +123,9 @@ public interface IPregCheckupService {
      */
     CheckupVO cancel(Long id, CheckupStateBody body);
 
+    /** 按版本删除产检，解除报告关联并清理预约待办。 */
+    void delete(Long id, Integer version);
+
     /**
      * 幂等初始化默认产检清单
      *
@@ -130,6 +133,6 @@ public interface IPregCheckupService {
      */
     int ensureSeeded();
 
-    /** 核对现有产检计划的默认待办。 */
-    void reconcileCheckupTodos();
+    /** 为已有的实际预约补齐缺失的待办。 */
+    void reconcileAppointmentTodos();
 }

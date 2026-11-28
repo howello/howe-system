@@ -141,7 +141,7 @@ public final class BuiltinMetricCatalog {
      */
     private static List<FixedMetric> buildMetrics() {
         List<FixedMetric> list = new ArrayList<>(13);
-        list.add(decimal(METRIC_WEIGHT, "体重", 10, true, List.of("kg"), 1, false, false));
+        list.add(decimal(METRIC_WEIGHT, "体重", 10, true, List.of("kg", "斤"), 1, false, false));
         list.add(decimal(METRIC_HCG, "HCG", 20, true, List.of("mIU/mL", "IU/L"), 2, false, false));
         list.add(decimal(METRIC_PROGESTERONE, "孕酮", 30, true,
                 List.of("ng/mL", "nmol/L"), 2, false, false));

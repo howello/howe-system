@@ -88,6 +88,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id} and version = #{version} and del_flag = '0'
     </update>
 
+    <update id="detachCheckup">
+        update preg_report
+        set checkup_id = null, version = version + 1, update_time = now(3)
+        where checkup_id = #{checkupId} and del_flag = '0'
+    </update>
+
     <update id="detachMeasurements">
         update preg_measurement
         set report_id = null, update_time = now(3)

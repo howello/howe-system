@@ -275,6 +275,7 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             item.setAppointmentTime(checkup.getAppointmentTime() == null ? null
                     : checkup.getAppointmentTime().toString());
             item.setHospital(checkup.getHospital());
+            item.setVersion(checkup.getVersion());
             result.add(item);
         }
         return result;
@@ -293,6 +294,7 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             item.setId(String.valueOf(report.getId()));
             item.setName(report.getName());
             item.setFileCount(fileMapper.selectByOwner(PregnancyConstants.FILE_OWNER_REPORT, report.getId()).size());
+            item.setVersion(report.getVersion());
             result.add(item);
         }
         return result;
@@ -312,6 +314,7 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             item.setTitle(todo.getTitle());
             item.setDone(todo.getDone());
             item.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
+            item.setVersion(todo.getVersion());
             result.add(item);
         }
         return result;

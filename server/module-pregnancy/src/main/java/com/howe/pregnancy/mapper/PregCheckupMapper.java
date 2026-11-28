@@ -22,8 +22,8 @@ public interface PregCheckupMapper {
      */
     List<PregCheckup> selectList();
 
-    /** 锁定在用产检，保证默认待办核对与预约状态变更串行。 */
-    List<PregCheckup> selectListForUpdate();
+    /** 锁定缺预约待办的既有预约，与预约修改串行。 */
+    List<PregCheckup> selectBookedWithoutTodoForUpdate();
 
     /**
      * 按主键查询
@@ -32,6 +32,9 @@ public interface PregCheckupMapper {
      * @return 产检，不存在返回 null
      */
     PregCheckup selectById(@Param("id") Long id);
+
+    /** 锁定关联产检，避免报告关联与产检删除同时写入。 */
+    PregCheckup selectByIdForUpdate(@Param("id") Long id);
 
     /**
      * 按初始化稳定键查询（含已软删与已取消，用于幂等初始化）
@@ -79,9 +82,10 @@ public interface PregCheckupMapper {
      *
      * @param id      产检 ID
      * @param version 版本
+     * @param updateBy 操作人
      * @return 影响行数
      */
-    int logicalDelete(@Param("id") Long id, @Param("version") Integer version);
+    int logicalDelete(@Param("id") Long id, @Param("version") Integer version, @Param("updateBy") String updateBy);
 
     /**
      * 查询某天的产检（预约或完成）
