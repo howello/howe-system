@@ -31,6 +31,6 @@ public class ExportCreateBody {
     @Schema(description = "是否包含报告原图")
     private Boolean includeReportPhotos;
 
-    @Schema(description = "是否包含其他原图（饮食照片）")
+    @Schema(description = "旧版导出请求的幂等兼容字段", deprecated = true)
     private Boolean includeOtherPhotos;
 }

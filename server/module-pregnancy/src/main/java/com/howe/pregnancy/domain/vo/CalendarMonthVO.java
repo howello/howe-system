@@ -40,7 +40,7 @@ public class CalendarMonthVO {
         @Schema(description = "孕日")
         private Integer gestationalDay;
 
-        @Schema(description = "标记（MEASUREMENT/CHECKUP/REPORT/DIET/TODO）")
+        @Schema(description = "标记（MEASUREMENT/CHECKUP/REPORT/TODO）")
         private List<String> markers;
 
         @Schema(description = "各类记录数量")

@@ -9,7 +9,6 @@
 --   preg_checkup         产检计划（建议窗口、预约、完成与状态）
 --   preg_checkup_detail  产检详情（项目 ITEM / 准备事项 PREPARATION）
 --   preg_report          检查报告（可关联产检，多图）
---   preg_diet_record     饮食记录（按餐次）
 --   preg_todo            待办
 --   preg_bag             待产包清单
 --   preg_bag_item        待产包物品（含 AI 展示内容与当前任务）
@@ -141,31 +140,9 @@ create table preg_report (
 ) engine=innodb auto_increment=1 comment = '孕期-检查报告';
 
 -- ----------------------------
--- 5、饮食记录
+-- 5、移除旧饮食记录表
 -- ----------------------------
 drop table if exists preg_diet_record;
-create table preg_diet_record (
-  id            bigint unsigned not null auto_increment comment '饮食记录ID',
-  meal_type     varchar(16)     not null                comment '餐次（BREAKFAST/LUNCH/DINNER/SNACK）',
-  occurred_at   datetime(3)     not null                comment '发生时刻（UTC）',
-  record_date   date            not null                comment '按业务时区派生的自然日',
-  content       varchar(2000)   not null                comment '内容',
-  note          varchar(2000)   default null            comment '备注',
-  extra_text    varchar(1000)   default null            comment '能量等补充文字',
-  actor_user_id bigint          not null                comment '操作人账号ID',
-  request_id    varchar(64)     default null            comment '客户端请求ID（幂等）',
-  request_hash  char(64)        default null            comment '请求内容摘要',
-  version       int             not null default 1      comment '乐观锁版本',
-  del_flag      char(1)         not null default '0'    comment '删除标记（0存在 2删除）',
-  create_by     varchar(64)     default ''              comment '创建者',
-  create_time   datetime(3)     default null            comment '创建时间',
-  update_by     varchar(64)     default ''              comment '更新者',
-  update_time   datetime(3)     default null            comment '更新时间',
-  remark        varchar(500)    default null            comment '备注',
-  primary key (id),
-  unique key uk_preg_diet_request (actor_user_id, request_id),
-  key idx_preg_diet_day (record_date, occurred_at, id)
-) engine=innodb auto_increment=1 comment = '孕期-饮食记录';
 
 -- ----------------------------
 -- 6、待办

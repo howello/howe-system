@@ -92,9 +92,6 @@ public final class PregnancyConstants {
     /** 文件所有者：报告 */
     public static final String FILE_OWNER_REPORT = "REPORT";
 
-    /** 文件所有者：饮食 */
-    public static final String FILE_OWNER_DIET = "DIET";
-
     /** 任务类型：提醒 */
     public static final String TASK_REMINDER = "REMINDER";
 
@@ -177,9 +174,6 @@ public final class PregnancyConstants {
 
     /** 日历标记：报告 */
     public static final String MARKER_REPORT = "REPORT";
-
-    /** 日历标记：饮食 */
-    public static final String MARKER_DIET = "DIET";
 
     /** 日历标记：待办 */
     public static final String MARKER_TODO = "TODO";

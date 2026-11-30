@@ -30,8 +30,8 @@ public class CalendarDayVO {
     @Schema(description = "记录分组（按指标聚合）")
     private List<RecordGroup> recordGroups;
 
-    @Schema(description = "饮食记录")
-    private List<DietItem> diets;
+    @Schema(description = "兼容旧客户端的空列表", deprecated = true)
+    private List<DietItem> diets = List.of();
 
     @Schema(description = "当天的产检")
     private List<CheckupItem> checkups;
@@ -167,8 +167,8 @@ public class CalendarDayVO {
         @Schema(description = "是否可新增测量")
         private Boolean canAddMeasurement;
 
-        @Schema(description = "是否可新增饮食")
-        private Boolean canAddDiet;
+        @Schema(description = "兼容旧客户端，饮食记录入口已下线", deprecated = true)
+        private Boolean canAddDiet = false;
 
         @Schema(description = "是否可新增报告")
         private Boolean canAddReport;

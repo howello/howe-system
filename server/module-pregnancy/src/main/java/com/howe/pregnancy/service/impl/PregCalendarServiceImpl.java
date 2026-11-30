@@ -2,7 +2,6 @@ package com.howe.pregnancy.service.impl;
 
 import com.howe.pregnancy.constant.PregnancyConstants;
 import com.howe.pregnancy.domain.PregCheckup;
-import com.howe.pregnancy.domain.PregDietRecord;
 import com.howe.pregnancy.domain.PregMeasurement;
 import com.howe.pregnancy.domain.PregReport;
 import com.howe.pregnancy.domain.PregTodo;
@@ -11,7 +10,6 @@ import com.howe.pregnancy.domain.vo.CalendarMonthVO;
 import com.howe.pregnancy.domain.vo.GrowthVO;
 import com.howe.pregnancy.domain.vo.MeasurementVO;
 import com.howe.pregnancy.mapper.PregCheckupMapper;
-import com.howe.pregnancy.mapper.PregDietMapper;
 import com.howe.pregnancy.mapper.PregFileMapper;
 import com.howe.pregnancy.mapper.PregMeasurementMapper;
 import com.howe.pregnancy.mapper.PregReportMapper;
@@ -57,8 +55,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
 
     private final PregReportMapper reportMapper;
 
-    private final PregDietMapper dietMapper;
-
     private final PregFileMapper fileMapper;
 
     private final IPregMeasurementService measurementService;
@@ -85,7 +81,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         Map<LocalDate, Integer> todoCounts = toCountMap(todoMapper.countByDay(from, to));
         Map<LocalDate, Integer> checkupCounts = toCountMap(checkupMapper.countByDay(from, to));
         Map<LocalDate, Integer> reportCounts = toCountMap(reportMapper.countByDay(from, to));
-        Map<LocalDate, Integer> dietCounts = toCountMap(dietMapper.countByDay(from, to));
 
         CalendarMonthVO vo = new CalendarMonthVO();
         vo.setBusinessToday(PregnancyTimeUtils.formatDate(PregnancyTimeUtils.businessToday()));
@@ -103,7 +98,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             addMarker(markers, counts, PregnancyConstants.MARKER_TODO, todoCounts.get(date), "todos");
             addMarker(markers, counts, PregnancyConstants.MARKER_CHECKUP, checkupCounts.get(date), "checkups");
             addMarker(markers, counts, PregnancyConstants.MARKER_REPORT, reportCounts.get(date), "reports");
-            addMarker(markers, counts, PregnancyConstants.MARKER_DIET, dietCounts.get(date), "diets");
             summary.setMarkers(markers);
             summary.setCounts(counts);
             days.add(summary);
@@ -127,7 +121,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         vo.setGestationalAge(GestationUtils.formatGestation(dueDate, date));
 
         vo.setRecordGroups(groupMeasurements(date));
-        vo.setDiets(dietItems(date));
         vo.setCheckups(checkupItems(date));
         vo.setReports(reportItems(date));
         vo.setTodos(todoItems(date));
@@ -136,7 +129,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         CalendarDayVO.AllowedActions actions = new CalendarDayVO.AllowedActions();
         // 未来日期只允许预约与待办；实际记录入口按角色与日期共同决定
         actions.setCanAddMeasurement(canWrite && !future);
-        actions.setCanAddDiet(canWrite && !future);
         actions.setCanAddReport(canWrite && !future);
         actions.setCanAddTodo(canWrite);
         actions.setCanBookCheckup(canWrite);
@@ -237,26 +229,6 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         vo.setNote(row.getNote());
         vo.setVersion(row.getVersion());
         return vo;
-    }
-
-    /**
-     * 组装饮食摘要
-     *
-     * @param date 日期
-     * @return 饮食列表
-     */
-    private List<CalendarDayVO.DietItem> dietItems(LocalDate date) {
-        List<CalendarDayVO.DietItem> result = new ArrayList<>();
-        for (PregDietRecord record : dietMapper.selectByDay(date)) {
-            CalendarDayVO.DietItem item = new CalendarDayVO.DietItem();
-            item.setId(String.valueOf(record.getId()));
-            item.setMealType(record.getMealType());
-            item.setOccurredAt(PregnancyTimeUtils.formatOffset(record.getOccurredAt().toInstant()));
-            item.setContent(record.getContent());
-            item.setFileCount(fileMapper.selectByOwner(PregnancyConstants.FILE_OWNER_DIET, record.getId()).size());
-            result.add(item);
-        }
-        return result;
     }
 
     /**

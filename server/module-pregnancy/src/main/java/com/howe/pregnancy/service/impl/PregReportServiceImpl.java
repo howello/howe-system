@@ -4,15 +4,11 @@ import com.github.pagehelper.PageInfo;
 import com.howe.common.utils.PageUtils;
 import com.howe.common.utils.SecurityUtils;
 import com.howe.pregnancy.constant.PregnancyConstants;
-import com.howe.pregnancy.domain.PregDietRecord;
 import com.howe.pregnancy.domain.PregFile;
 import com.howe.pregnancy.domain.PregReport;
-import com.howe.pregnancy.domain.dto.DietSaveBody;
 import com.howe.pregnancy.domain.dto.ReportSaveBody;
-import com.howe.pregnancy.domain.vo.DietVO;
 import com.howe.pregnancy.domain.vo.ReportVO;
 import com.howe.pregnancy.mapper.PregCheckupMapper;
-import com.howe.pregnancy.mapper.PregDietMapper;
 import com.howe.pregnancy.mapper.PregFileMapper;
 import com.howe.pregnancy.mapper.PregReportMapper;
 import com.howe.pregnancy.service.IPregFileService;
@@ -29,15 +25,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
- * 报告与饮食服务实现
+ * 孕期报告服务实现
  *
- * <p>报告与饮食共用私有文件流程：创建或编辑时按传入顺序原子替换绑定；
+ * <p>报告使用私有文件，创建或编辑时按传入顺序原子替换绑定；
  * 删除报告只解除测量关联、解绑原图并软删报告费用，不删除测量与产检。</p>
  *
  * @author howe
@@ -48,8 +42,6 @@ import java.util.Set;
 public class PregReportServiceImpl implements IPregReportService {
 
     private final PregReportMapper reportMapper;
-
-    private final PregDietMapper dietMapper;
 
     private final PregCheckupMapper checkupMapper;
 
@@ -190,142 +182,6 @@ public class PregReportServiceImpl implements IPregReportService {
         }
     }
 
-    @Override
-    public PageInfo<DietVO> listDiets(String mealType, LocalDate from, LocalDate to) {
-        accessGuard.requireReadable();
-        PageUtils.startPage();
-        return new PageInfo<>(dietMapper.selectList(mealType, from, to)).convert(this::toDietVO);
-    }
-
-    @Override
-    public DietVO getDiet(Long id) {
-        accessGuard.requireReadable();
-        PregDietRecord record = dietMapper.selectById(id);
-        if (record == null) {
-            throw PregnancyException.notFound();
-        }
-        return toDietVO(record);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public DietVO createDiet(DietSaveBody body) {
-        accessGuard.requireWritable();
-        Long actor = accessGuard.currentUserId();
-        String requestId = requireRequestId(body.getRequestId());
-        OffsetDateTime occurredAt = PregnancyTimeUtils.parseOccurredAt(body.getOccurredAt(), "饮食时间");
-        if (PregnancyTimeUtils.isAfterBusinessToday(PregnancyTimeUtils.businessDateOf(occurredAt))) {
-            throw PregnancyException.futureRecord("饮食时间");
-        }
-        validateMealType(body.getMealType());
-        List<Long> fileIds = parseFileIds(body.getFileIds());
-        String hash = RequestHashUtils.hash(body.getMealType(), body.getOccurredAt(), body.getContent(),
-                body.getNote(), body.getExtraText(), body.getFileIds());
-
-        PregDietRecord existing = dietMapper.selectByRequest(actor, requestId);
-        if (existing != null) {
-            if (!hash.equals(existing.getRequestHash())) {
-                throw PregnancyException.idempotencyConflict(requestId);
-            }
-            if ("2".equals(existing.getDelFlag())) {
-                throw PregnancyException.requestConsumed(requestId);
-            }
-            return toDietVO(existing);
-        }
-
-        PregDietRecord record = new PregDietRecord();
-        record.setMealType(body.getMealType());
-        record.setOccurredAt(occurredAt);
-        record.setRecordDate(PregnancyTimeUtils.businessDateOf(occurredAt));
-        record.setContent(body.getContent().trim());
-        record.setNote(body.getNote());
-        record.setExtraText(body.getExtraText());
-        record.setActorUserId(actor);
-        record.setRequestId(requestId);
-        record.setRequestHash(hash);
-        record.setCreateBy(SecurityUtils.getUsername());
-        dietMapper.insert(record);
-        if (!fileIds.isEmpty()) {
-            fileService.bind(PregnancyConstants.FILE_OWNER_DIET, record.getId(), fileIds);
-        }
-        return toDietVO(dietMapper.selectById(record.getId()));
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public DietVO updateDiet(Long id, com.howe.pregnancy.domain.dto.DietUpdateBody body) {
-        accessGuard.requireWritable();
-        PregDietRecord record = dietMapper.selectById(id);
-        if (record == null) {
-            throw PregnancyException.notFound();
-        }
-        if (body.getVersion() == null) {
-            throw PregnancyException.versionConflict();
-        }
-        if (body.getMealType() != null) {
-            validateMealType(body.getMealType());
-            record.setMealType(body.getMealType());
-        }
-        if (body.getOccurredAt() != null && !body.getOccurredAt().isBlank()) {
-            OffsetDateTime occurredAt = PregnancyTimeUtils.parseOccurredAt(body.getOccurredAt(), "饮食时间");
-            if (PregnancyTimeUtils.isAfterBusinessToday(PregnancyTimeUtils.businessDateOf(occurredAt))) {
-                throw PregnancyException.futureRecord("饮食时间");
-            }
-            record.setOccurredAt(occurredAt);
-            record.setRecordDate(PregnancyTimeUtils.businessDateOf(occurredAt));
-        }
-        if (body.getContent() != null) {
-            if (body.getContent().isBlank()) {
-                throw PregnancyException.invalid("饮食内容不能为空");
-            }
-            record.setContent(body.getContent().trim());
-        }
-        if (body.getNote() != null) {
-            record.setNote(body.getNote());
-        }
-        if (body.getExtraText() != null) {
-            record.setExtraText(body.getExtraText());
-        }
-        record.setVersion(body.getVersion());
-        record.setUpdateBy(SecurityUtils.getUsername());
-        if (dietMapper.update(record) == 0) {
-            throw PregnancyException.versionConflict();
-        }
-        if (body.getFileIds() != null) {
-            fileService.bind(PregnancyConstants.FILE_OWNER_DIET, id, parseFileIds(body.getFileIds()));
-        }
-        return toDietVO(dietMapper.selectById(id));
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteDiet(Long id, Integer version) {
-        accessGuard.requireWritable();
-        if (version == null) {
-            throw PregnancyException.versionConflict();
-        }
-        if (dietMapper.selectById(id) == null) {
-            throw PregnancyException.notFound();
-        }
-        fileService.detachAll(PregnancyConstants.FILE_OWNER_DIET, id);
-        if (dietMapper.logicalDelete(id, version) == 0) {
-            throw PregnancyException.versionConflict();
-        }
-        // 饮水记录属于指标，不随饮食删除
-    }
-
-    /**
-     * 校验餐次
-     *
-     * @param mealType 餐次
-     */
-    private void validateMealType(String mealType) {
-        Set<String> allowed = Set.of("BREAKFAST", "LUNCH", "DINNER", "SNACK");
-        if (!allowed.contains(mealType)) {
-            throw PregnancyException.invalid("未知的餐次：" + mealType);
-        }
-    }
-
     /**
      * 校验请求 ID
      *
@@ -395,27 +251,6 @@ public class PregReportServiceImpl implements IPregReportService {
         vo.setFiles(fileService.listByOwner(PregnancyConstants.FILE_OWNER_REPORT, report.getId()));
         vo.setMeasurements(measurementService.listByReport(report.getId()));
         vo.setExpenses(expenseService.listBySource(PregnancyConstants.EXPENSE_SOURCE_REPORT, report.getId()));
-        return vo;
-    }
-
-    /**
-     * 转换饮食展示对象
-     *
-     * @param record 记录
-     * @return 展示对象
-     */
-    private DietVO toDietVO(PregDietRecord record) {
-        DietVO vo = new DietVO();
-        vo.setId(String.valueOf(record.getId()));
-        vo.setMealType(record.getMealType());
-        vo.setOccurredAt(PregnancyTimeUtils.formatOffset(record.getOccurredAt().toInstant()));
-        vo.setRecordDate(PregnancyTimeUtils.formatDate(record.getRecordDate()));
-        vo.setContent(record.getContent());
-        vo.setNote(record.getNote());
-        vo.setExtraText(record.getExtraText());
-        vo.setActorUserId(record.getActorUserId() == null ? null : String.valueOf(record.getActorUserId()));
-        vo.setVersion(record.getVersion());
-        vo.setFiles(fileService.listByOwner(PregnancyConstants.FILE_OWNER_DIET, record.getId()));
         return vo;
     }
 

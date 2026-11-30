@@ -7,7 +7,6 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.howe.pregnancy.constant.PregnancyConstants;
 import com.howe.pregnancy.domain.PregCheckup;
-import com.howe.pregnancy.domain.PregDietRecord;
 import com.howe.pregnancy.domain.PregExpense;
 import com.howe.pregnancy.domain.PregFile;
 import com.howe.pregnancy.domain.PregMeasurement;
@@ -16,7 +15,6 @@ import com.howe.pregnancy.domain.PregTask;
 import com.howe.pregnancy.domain.dto.ExportCreateBody;
 import com.howe.pregnancy.domain.vo.ExportVO;
 import com.howe.pregnancy.mapper.PregCheckupMapper;
-import com.howe.pregnancy.mapper.PregDietMapper;
 import com.howe.pregnancy.mapper.PregExpenseMapper;
 import com.howe.pregnancy.mapper.PregFileMapper;
 import com.howe.pregnancy.mapper.PregMeasurementMapper;
@@ -80,8 +78,6 @@ public class PregExportServiceImpl implements IPregExportService {
 
     private final PregReportMapper reportMapper;
 
-    private final PregDietMapper dietMapper;
-
     private final PregExpenseMapper expenseMapper;
 
     private final PregFileMapper fileMapper;
@@ -107,6 +103,7 @@ public class PregExportServiceImpl implements IPregExportService {
         payload.put("includeRecords", Boolean.TRUE.equals(body.getIncludeRecords()));
         payload.put("includeCheckupsAndExpenses", Boolean.TRUE.equals(body.getIncludeCheckupsAndExpenses()));
         payload.put("includeReportPhotos", Boolean.TRUE.equals(body.getIncludeReportPhotos()));
+        // 保留旧请求的幂等比较字段。导出任务仅处理检查单的图片。
         payload.put("includeOtherPhotos", Boolean.TRUE.equals(body.getIncludeOtherPhotos()));
         PregTask existing = taskMapper.selectByDedupKey(dedupKey);
         if (existing != null) {
@@ -219,9 +216,6 @@ public class PregExportServiceImpl implements IPregExportService {
             if (Boolean.TRUE.equals(payload.getBoolean("includeReportPhotos"))) {
                 collectReportPhotos(tempDir, manifest, photoFiles, buildDeadline);
             }
-            if (Boolean.TRUE.equals(payload.getBoolean("includeOtherPhotos"))) {
-                collectDietPhotos(tempDir, manifest, photoFiles, buildDeadline);
-            }
             manifest.add(0, Map.of(
                     "kind", "data",
                     "archiveName", dataFile.getFileName().toString(),
@@ -302,36 +296,6 @@ public class PregExportServiceImpl implements IPregExportService {
                 manifest.add(Map.of(
                         "kind", "report-photo",
                         "ownerId", String.valueOf(report.getId()),
-                        "originalName", file.getOriginalName(),
-                        "archiveName", archiveName,
-                        "sha256", file.getSha256()
-                ));
-                index++;
-            }
-        }
-    }
-
-    /**
-     * 收集饮食原图
-     *
-     * @param tempDir       临时目录
-     * @param manifest      manifest 条目
-     * @param photoFiles    已写入文件
-     * @param buildDeadline 构建截止时间
-     */
-    private void collectDietPhotos(Path tempDir, List<Map<String, Object>> manifest,
-                                   List<Path> photoFiles, LocalDateTime buildDeadline) {
-        List<PregDietRecord> records = dietMapper.selectList(null, null, null);
-        for (PregDietRecord record : records) {
-            List<PregFile> files = fileMapper.selectByOwner(PregnancyConstants.FILE_OWNER_DIET, record.getId());
-            int index = 1;
-            for (PregFile file : files) {
-                assertBeforeDeadline(buildDeadline);
-                String archiveName = "photos/diet-" + record.getId() + "-" + index + extensionOf(file.getMimeType());
-                copyPhoto(file, tempDir.resolve(archiveName), photoFiles);
-                manifest.add(Map.of(
-                        "kind", "diet-photo",
-                        "ownerId", String.valueOf(record.getId()),
                         "originalName", file.getOriginalName(),
                         "archiveName", archiveName,
                         "sha256", file.getSha256()

@@ -1,6 +1,5 @@
 package com.howe.pregnancy.mapper;
 
-import com.howe.pregnancy.domain.PregDietRecord;
 import com.howe.pregnancy.domain.PregFile;
 import com.howe.pregnancy.domain.PregReport;
 import org.apache.ibatis.annotations.Param;

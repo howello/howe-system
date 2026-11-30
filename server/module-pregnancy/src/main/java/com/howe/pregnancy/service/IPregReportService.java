@@ -1,15 +1,13 @@
 package com.howe.pregnancy.service;
 
 import com.github.pagehelper.PageInfo;
-import com.howe.pregnancy.domain.dto.DietSaveBody;
 import com.howe.pregnancy.domain.dto.ReportSaveBody;
-import com.howe.pregnancy.domain.vo.DietVO;
 import com.howe.pregnancy.domain.vo.ReportVO;
 
 import java.time.LocalDate;
 
 /**
- * 报告与饮食服务
+ * 孕期报告服务
  *
  * @author howe
  */
@@ -57,47 +55,4 @@ public interface IPregReportService {
      * @param version 版本
      */
     void deleteReport(Long id, Integer version);
-
-    /**
-     * 查询饮食记录
-     *
-     * @param mealType 餐次，可为空
-     * @param from     起始日期，可为空
-     * @param to       结束日期，可为空
-     * @return 饮食记录
-     */
-    PageInfo<DietVO> listDiets(String mealType, LocalDate from, LocalDate to);
-
-    /**
-     * 查询饮食详情
-     *
-     * @param id 记录 ID
-     * @return 饮食详情
-     */
-    DietVO getDiet(Long id);
-
-    /**
-     * 新增饮食记录
-     *
-     * @param body 请求
-     * @return 新建记录
-     */
-    DietVO createDiet(DietSaveBody body);
-
-    /**
-     * 编辑饮食记录
-     *
-     * @param id   记录 ID
-     * @param body 请求
-     * @return 更新后的记录
-     */
-    DietVO updateDiet(Long id, com.howe.pregnancy.domain.dto.DietUpdateBody body);
-
-    /**
-     * 逻辑删除饮食记录
-     *
-     * @param id      记录 ID
-     * @param version 版本
-     */
-    void deleteDiet(Long id, Integer version);
 }
