@@ -33,6 +33,13 @@ public class BookNodeController {
         return AjaxResult.success(nodes.syncScope(input.parentId(), input.known(), input.parentVersion()));
     }
 
+    /** 按名称搜索共享书架上的节点。 */
+    @GetMapping("/search")
+    @Operation(summary = "按名称搜索读书节点")
+    public AjaxResult search(@RequestParam String q) {
+        return AjaxResult.success(nodes.search(q));
+    }
+
     /** 读取当前书架统计。 */
     @GetMapping("/stats")
     @Operation(summary = "查询读书统计")

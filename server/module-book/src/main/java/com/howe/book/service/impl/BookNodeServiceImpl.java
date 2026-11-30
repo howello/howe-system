@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.howe.book.domain.BookNode;
+import com.howe.book.domain.BookNodeSearchResult;
 import com.howe.book.domain.BookScopeDelta;
 import com.howe.book.mapper.BookNodeMapper;
 import com.howe.book.service.BookNodeService;
@@ -65,6 +66,56 @@ public class BookNodeServiceImpl implements BookNodeService {
             }
         }
         return mapper.selectList(query.orderByAsc(BookNode::getSortOrder, BookNode::getId));
+    }
+
+    /** 搜索名称并逐层批量补齐父级，避免逐条读取详情和正文。 */
+    @Override
+    public List<BookNodeSearchResult> search(String keyword) {
+        String query = keyword.strip();
+        if (query.isEmpty()) {
+            return List.of();
+        }
+        if (query.length() > 200) {
+            throw new ServiceException("关键词不能超过 200 字");
+        }
+        List<BookNode> matches = mapper.searchTitles(query);
+        Map<String, BookNode> known = new HashMap<>();
+        Set<String> visited = new HashSet<>();
+        List<BookNode> level = matches;
+        while (!level.isEmpty()) {
+            Set<String> parents = new HashSet<>();
+            for (BookNode node : level) {
+                known.put(node.getId(), node);
+                visited.add(node.getId());
+                if (node.getParentId() != null) {
+                    parents.add(node.getParentId());
+                }
+            }
+            parents.removeAll(visited);
+            if (parents.isEmpty()) {
+                break;
+            }
+            visited.addAll(parents);
+            level = mapper.selectList(new LambdaQueryWrapper<BookNode>()
+                .select(BookNode::getId, BookNode::getParentId, BookNode::getTitle)
+                .isNull(BookNode::getDeletedAt).in(BookNode::getId, parents));
+        }
+        List<BookNodeSearchResult> results = new ArrayList<>();
+        for (BookNode match : matches) {
+            Set<String> seen = new HashSet<>();
+            List<String> titles = new ArrayList<>();
+            BookNode node = match;
+            while (node != null && seen.add(node.getId())) {
+                titles.add(node.getTitle());
+                if (node.getParentId() == null) {
+                    Collections.reverse(titles);
+                    results.add(new BookNodeSearchResult(match.getId(), match.getNodeType(), match.getTitle(), titles));
+                    break;
+                }
+                node = known.get(node.getParentId());
+            }
+        }
+        return results;
     }
 
     /** 比对指定父节点下的直接子节点。 */

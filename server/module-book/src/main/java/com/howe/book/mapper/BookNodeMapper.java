@@ -11,6 +11,18 @@ import org.apache.ibatis.annotations.Update;
 /** 读书节点的数据访问入口。 */
 @Mapper
 public interface BookNodeMapper extends BaseMapper<BookNode> {
+    /** 查询名称包含关键词的有效节点，按匹配程度返回前二十条。 */
+    @Select("""
+        SELECT id, parent_id, node_type, title
+        FROM book_node
+        WHERE deleted_at IS NULL AND LOCATE(#{keyword}, title) > 0
+        ORDER BY CASE WHEN title = #{keyword} THEN 0
+                      WHEN LOCATE(#{keyword}, title) = 1 THEN 1 ELSE 2 END,
+                 title, id
+        LIMIT 20
+        """)
+    List<BookNode> searchTitles(@Param("keyword") String keyword);
+
     /** 只读取历史导入笔记的来源，包含曾被移动或软删除的节点。 */
     @Select("""
         SELECT id, parent_id, deleted_at, JSON_EXTRACT(content_json, '$.weread') AS content_json

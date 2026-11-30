@@ -1,6 +1,7 @@
 package com.howe.book.service;
 
 import com.howe.book.domain.BookNode;
+import com.howe.book.domain.BookNodeSearchResult;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,9 @@ public interface BookNodeService {
      *                    书本页的感悟摘要、备注正文才需要正文
      */
     List<BookNode> list(Long creator, String parent, boolean children, String type, String title, boolean withContent);
+
+    /** 搜索有效节点的名称并返回对应路径。 */
+    List<BookNodeSearchResult> search(String keyword);
 
     /** 比较当前层快照，返回变更节点和移除项。 */
     BookScopeDelta syncScope(String parent, Map<String, String> known, String parentVersion);
