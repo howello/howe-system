@@ -553,14 +553,15 @@ public class PregTaskServiceImpl implements IPregTaskService {
         PregTodo todo = todoMapper.selectById(task.getBusinessId());
         LocalDate date = LocalDate.parse(parseObject(task.getPayloadJson()).getString("date"));
         if (todo == null || Boolean.TRUE.equals(todo.getDone()) || !Boolean.TRUE.equals(todo.getRepeatDaily())
-                || todo.getDueTime() == null || todo.getDueDate().isAfter(date)) {
+                || todo.getDueTime() == null || todo.getDueDate().isAfter(date)
+                || java.time.temporal.ChronoUnit.DAYS.between(todo.getDueDate(), date) % (todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays()) != 0) {
             finishSkipped(task, leaseToken, "TODO_REMINDER_INACTIVE");
             return;
         }
         OffsetDateTime now = PregnancyTimeUtils.now();
         if (!isReminderDue(task, leaseToken, date.atTime(todo.getDueTime()), now.toLocalDateTime())) return;
         String content = "【宝宝 · 待办提醒】\n" + todo.getTitle()
-                + "\n每日 " + todo.getDueTime() + "\n请打开「宝宝」查看待办。";
+                + "\n每 " + (todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays()) + " 天 " + todo.getDueTime() + "\n请打开「宝宝」查看待办。";
         sendReminder(task, leaseToken, content, now);
     }
 

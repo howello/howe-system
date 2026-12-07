@@ -1,5 +1,6 @@
 package com.howe.pregnancy.service.impl;
 
+import com.alibaba.fastjson2.JSON;
 import com.howe.pregnancy.constant.PregnancyConstants;
 import com.howe.pregnancy.domain.PregCheckup;
 import com.howe.pregnancy.domain.PregMeasurement;
@@ -224,6 +225,13 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         vo.setRecordDate(PregnancyTimeUtils.formatDate(row.getRecordDate()));
         vo.setUnit(row.getUnitCode());
         vo.setSceneCode(row.getSceneCode());
+        if (row.getDetailJson() != null && !row.getDetailJson().isBlank()) {
+            vo.setDetail(JSON.parseObject(row.getDetailJson()));
+        }
+        if (metric != null && row.getSceneCode() != null) {
+            vo.setSceneLabel(metric.scenes().stream().filter(scene -> scene.code().equals(row.getSceneCode()))
+                    .map(scene -> scene.label()).findFirst().orElse(null));
+        }
         vo.setNumericValue(row.getNumericValue());
         vo.setSecondaryValue(row.getSecondaryValue());
         vo.setNote(row.getNote());

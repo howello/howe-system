@@ -33,6 +33,9 @@ public class TodoUpdateBody {
     @Schema(description = "是否每天重复提醒，为空时保持原值")
     private Boolean repeatDaily;
 
+    /** 提醒间隔天数，以开始日期为起点。 */
+    private Integer repeatIntervalDays;
+
     @Schema(description = "备注")
     @Size(max = 2000, message = "备注长度不能超过2000")
     private String note;

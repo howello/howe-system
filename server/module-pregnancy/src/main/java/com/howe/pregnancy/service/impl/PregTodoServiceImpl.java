@@ -35,6 +35,13 @@ public class PregTodoServiceImpl implements IPregTodoService {
 
     private final PregnancyAccessGuard accessGuard;
 
+    /** 旧客户端未传间隔时沿用每日提醒。 */
+    private int intervalDays(Integer days) {
+        if (days == null) return 1;
+        if (days < 1 || days > 30) throw PregnancyException.invalid("提醒周期应在 1 至 30 天之间");
+        return days;
+    }
+
     @Override
     public List<TodoVO> list(Boolean done, LocalDate from, LocalDate to) {
         accessGuard.requireReadable();
@@ -54,12 +61,16 @@ public class PregTodoServiceImpl implements IPregTodoService {
         LocalDate dueDate = PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期");
         LocalTime dueTime = PregnancyTimeUtils.parseOptionalTime(body.getDueTime(), "待办时刻");
         boolean repeatDaily = Boolean.TRUE.equals(body.getRepeatDaily());
+        int interval = intervalDays(body.getRepeatIntervalDays());
         requireReminderTime(repeatDaily, dueTime);
         // 保留单次待办的请求摘要，兼容旧客户端及尚未完成的请求重试。
         String hash = repeatDaily
                 ? RequestHashUtils.hash(body.getTitle(), body.getDueDate(), body.getDueTime(), body.getNote(), true)
                 : RequestHashUtils.hash(body.getTitle(), body.getDueDate(), body.getDueTime(), body.getNote());
 
+        if (repeatDaily && interval > 1) {
+            hash = RequestHashUtils.hash(hash, interval);
+        }
         if (requestId != null && !requestId.isEmpty()) {
             PregTodo existing = todoMapper.selectByRequest(requestId);
             if (existing != null) {
@@ -78,6 +89,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         todo.setDueDate(dueDate);
         todo.setDueTime(dueTime);
         todo.setRepeatDaily(repeatDaily);
+        todo.setRepeatIntervalDays(interval);
         todo.setNote(body.getNote());
         todo.setDone(Boolean.FALSE);
         todo.setRequestId(requestId == null || requestId.isEmpty() ? null : requestId);
@@ -114,6 +126,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         if (body.getRepeatDaily() != null) {
             existing.setRepeatDaily(body.getRepeatDaily());
         }
+        if (body.getRepeatIntervalDays() != null) existing.setRepeatIntervalDays(intervalDays(body.getRepeatIntervalDays()));
         requireReminderTime(Boolean.TRUE.equals(existing.getRepeatDaily()), existing.getDueTime());
         if (body.getNote() != null) {
             existing.setNote(body.getNote());
@@ -150,10 +163,10 @@ public class PregTodoServiceImpl implements IPregTodoService {
         }
     }
 
-    /** 开启每日提醒时必须有发送时刻。 */
+    /** 开启周期提醒时必须有发送时刻。 */
     private void requireReminderTime(boolean repeatDaily, LocalTime dueTime) {
         if (repeatDaily && dueTime == null) {
-            throw PregnancyException.invalid("开启每日提醒时请选择时间");
+            throw PregnancyException.invalid("开启周期提醒时请选择时间");
         }
     }
 
@@ -169,6 +182,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         vo.setTitle(todo.getTitle());
         vo.setDueDate(PregnancyTimeUtils.formatDate(todo.getDueDate()));
         vo.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
+        vo.setRepeatIntervalDays(todo.getRepeatIntervalDays());
         vo.setRepeatDaily(todo.getRepeatDaily());
         vo.setNote(todo.getNote());
         vo.setDone(todo.getDone());

@@ -9,6 +9,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="title"     column="title"/>
         <result property="dueDate"   column="due_date"/>
         <result property="dueTime"   column="due_time"/>
+        <result property="repeatIntervalDays" column="repeat_interval_days"/>
         <result property="repeatDaily" column="repeat_daily"/>
         <result property="note"      column="note"/>
         <result property="done"      column="done"/>
@@ -26,7 +27,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectTodoColumns">
-        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.note, t.done, t.done_at, t.done_by,
+        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.note, t.done, t.done_at, t.done_by,
         t.request_id, t.request_hash, t.version,
         t.create_by, t.create_time, t.update_by, t.update_time, t.remark, t.del_flag
     </sql>
@@ -68,10 +69,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insert" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, note, done, request_id, request_hash, version,
+            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done, request_id, request_hash, version,
             create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{note}, #{done}, #{requestId}, #{requestHash}, 1,
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, #{done}, #{requestId}, #{requestHash}, 1,
             #{createBy}, now(3)
         )
     </insert>
@@ -113,6 +114,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             due_date    = #{dueDate},
             due_time    = #{dueTime},
             repeat_daily = #{repeatDaily},
+            repeat_interval_days = #{repeatIntervalDays},
             note        = #{note},
             done        = #{done},
             done_at     = #{doneAt},
@@ -133,7 +135,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </update>
 
     <select id="selectByDay" resultMap="TodoResult">
-        select <include refid="selectTodoColumns"/>
+        select t.id, t.title, t.done, t.due_time, t.version
         from preg_todo t
         where t.due_date = #{dueDate} and <include refid="visibleTodo"/>
         order by t.done asc, t.due_time asc, t.id asc

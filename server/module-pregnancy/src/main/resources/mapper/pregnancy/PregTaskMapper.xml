@@ -56,6 +56,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         from preg_todo t
         left join preg_task existing on existing.dedup_key = concat('TODO_DAILY:', t.id, ':', #{date})
         where t.del_flag = '0' and t.done = 0 and t.repeat_daily = 1
+          and mod(datediff(#{date}, t.due_date), t.repeat_interval_days) = 0
           and t.due_date &lt;= #{date} and t.due_time between #{from} and #{to}
           and existing.id is null
         on duplicate key update id = preg_task.id

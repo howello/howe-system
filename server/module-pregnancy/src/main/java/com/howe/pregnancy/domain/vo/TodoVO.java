@@ -27,6 +27,9 @@ public class TodoVO {
     @Schema(description = "是否每天重复提醒")
     private Boolean repeatDaily;
 
+    /** 提醒间隔天数，以开始日期为起点。 */
+    private Integer repeatIntervalDays;
+
     @Schema(description = "备注")
     private String note;
 
