@@ -215,10 +215,11 @@ public final class BuiltinMetricCatalog {
      * @return 指标定义
      */
     private static FixedMetric stool() {
+        // 展示顺序与快捷记录图标一致：一根 → 几根 → 一堆
         List<MetricOptionDef> forms = List.of(
-                new MetricOptionDef(STOOL_NORMAL, "正常", 1),
-                new MetricOptionDef(STOOL_LOOSE, "偏稀", 2),
-                new MetricOptionDef(STOOL_DRY, "偏干", 3));
+                new MetricOptionDef(STOOL_DRY, "一根", 1),
+                new MetricOptionDef(STOOL_NORMAL, "几根", 2),
+                new MetricOptionDef(STOOL_LOOSE, "一堆", 3));
         MetricFieldDef count = new MetricFieldDef("count", "次数", "DECIMAL", false,
                 List.of(), 0, null, false, false);
         MetricFieldDef form = new MetricFieldDef("form", "性状", "CHOICE", false,

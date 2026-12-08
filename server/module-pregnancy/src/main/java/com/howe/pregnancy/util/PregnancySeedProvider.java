@@ -72,16 +72,66 @@ public class PregnancySeedProvider {
         return content;
     }
 
+    /**
+     * 孕周内容小节
+     *
+     * @param title 小节标题
+     * @param text  小节正文，段落之间以空行分隔
+     */
+    public record WeeklySection(String title, String text) {
+    }
+
+    /**
+     * 取指定孕周的全部小节，保持素材中的原始顺序。
+     *
+     * @param week 孕周
+     * @return 非空小节列表，缺少素材时返回空列表
+     */
+    public List<WeeklySection> weeklySections(Integer week) {
+        JsonNode root = growth();
+        if (root == null || !GestationUtils.hasWeeklyContent(week)) {
+            return List.of();
+        }
+        List<WeeklySection> sections = new ArrayList<>();
+        for (JsonNode section : root.path("weeks").path(String.valueOf(week)).path("sections")) {
+            String title = section.path("title").asText();
+            List<String> paragraphs = new ArrayList<>();
+            section.path("paragraphs").forEach(node -> paragraphs.add(node.asText()));
+            String text = String.join("\n\n", paragraphs).strip();
+            if (!title.isBlank() && !text.isBlank()) {
+                sections.add(new WeeklySection(title, text));
+            }
+        }
+        return sections;
+    }
+
+    /**
+     * 取指定孕周的发育参数。
+     *
+     * @param week 孕周
+     * @return 发育参数列表，缺少素材时返回空列表
+     */
+    public List<String> weeklyMeasurements(Integer week) {
+        JsonNode root = growth();
+        if (root == null || !GestationUtils.hasWeeklyContent(week)) {
+            return List.of();
+        }
+        List<String> measurements = new ArrayList<>();
+        for (JsonNode value : root.path("weeks").path(String.valueOf(week)).path("measurements")) {
+            String text = value.asText();
+            if (!text.isBlank()) {
+                measurements.add(text);
+            }
+        }
+        return measurements;
+    }
+
     /** 取孕周变化中准妈妈或宝宝的本周概况。 */
     public String weeklyGrowth(String side, Integer week) {
-        JsonNode root = growth();
-        if (root == null || !GestationUtils.hasWeeklyContent(week)) return null;
         String title = "mother".equals(side) ? "准妈妈本周概况" : "胎宝宝本周概况";
-        for (JsonNode section : root.path("weeks").path(String.valueOf(week)).path("sections")) {
-            if (title.equals(section.path("title").asText())) {
-                List<String> paragraphs = new ArrayList<>();
-                section.path("paragraphs").forEach(node -> paragraphs.add(node.asText()));
-                return String.join("\n\n", paragraphs);
+        for (WeeklySection section : weeklySections(week)) {
+            if (title.equals(section.title())) {
+                return section.text();
             }
         }
         return null;

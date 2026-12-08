@@ -30,6 +30,7 @@ import com.howe.pregnancy.util.PregnancyReminderRule;
 import com.howe.pregnancy.util.PregnancyTimeUtils;
 import com.howe.pregnancy.util.PregnancySeedProvider;
 import com.howe.pregnancy.util.RequestHashUtils;
+import com.howe.pregnancy.util.WeeklyReminderText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -582,7 +583,16 @@ public class PregTaskServiceImpl implements IPregTaskService {
             sendReminder(task, leaseToken, "【宝宝 · 待办提醒】\n吃叶酸", now);
             return;
         }
-        String content = growthReminderText(rule, dueDate, date);
+        if (rule == PregnancyReminderRule.WEEKLY_GROWTH) {
+            List<String> messages = weeklyReminderMessages(dueDate, date);
+            if (messages.isEmpty()) {
+                finishSkipped(task, leaseToken, "GROWTH_CONTENT_MISSING");
+                return;
+            }
+            sendReminders(task, leaseToken, messages, now);
+            return;
+        }
+        String content = dailyGrowthReminderText(dueDate, date);
         if (content == null) {
             finishSkipped(task, leaseToken, "GROWTH_CONTENT_MISSING");
             return;
@@ -590,21 +600,39 @@ public class PregTaskServiceImpl implements IPregTaskService {
         sendReminder(task, leaseToken, content, now);
     }
 
-    /** 取两侧素材摘要，给每侧独立留字节配额。 */
-    private String growthReminderText(PregnancyReminderRule rule, LocalDate dueDate, LocalDate date) {
+    /** 组装每日变化推送：准妈妈与胎宝宝两侧各留独立字节配额。 */
+    private String dailyGrowthReminderText(LocalDate dueDate, LocalDate date) {
         Integer day = GestationUtils.gestationalDay(dueDate, date);
         Integer week = GestationUtils.week(dueDate, date);
-        boolean weekly = rule == PregnancyReminderRule.WEEKLY_GROWTH;
-        String mother = weekly ? seedProvider.weeklyGrowth("mother", week)
-                : growthText(seedProvider.dailyGrowth("mother", day, week));
-        String baby = weekly ? seedProvider.weeklyGrowth("baby", week)
-                : growthText(seedProvider.dailyGrowth("baby", day, week));
+        String mother = growthText(seedProvider.dailyGrowth("mother", day, week));
+        String baby = growthText(seedProvider.dailyGrowth("baby", day, week));
         if (mother == null && baby == null) return null;
-        String title = weekly ? "孕周变化 · 第 " + week + " 周" : "每日变化 · " + GestationUtils.formatGestation(dueDate, date);
-        StringBuilder result = new StringBuilder("【宝宝 · ").append(title).append("】\n").append(date);
+        StringBuilder result = new StringBuilder("【宝宝 · 每日变化 · ")
+                .append(GestationUtils.formatGestation(dueDate, date)).append("】\n").append(date);
         if (mother != null) result.append("\n\n准妈妈\n").append(WeComTextUtils.truncateUtf8(mother, 900));
         if (baby != null) result.append("\n\n胎宝宝\n").append(WeComTextUtils.truncateUtf8(baby, 900));
         return result.append("\n\n打开「宝宝」查看完整内容。").toString();
+    }
+
+    /**
+     * 组装孕周变化推送：每个小节单独一条，最后追加一条总结。
+     *
+     * <p>文案结构由 {@link WeeklyReminderText} 负责，这里只取素材。</p>
+     *
+     * @param dueDate 预产期
+     * @param date    推送日期
+     * @return 按发送顺序排列的消息，缺少素材时返回空列表
+     */
+    private List<String> weeklyReminderMessages(LocalDate dueDate, LocalDate date) {
+        Integer week = GestationUtils.week(dueDate, date);
+        if (week == null) {
+            return List.of();
+        }
+        List<PregnancySeedProvider.WeeklySection> sections = seedProvider.weeklySections(week);
+        if (sections.isEmpty()) {
+            return List.of();
+        }
+        return WeeklyReminderText.messages(dueDate, date, week, sections, seedProvider.weeklyMeasurements(week));
     }
 
     /** 将日历摘要转换为推送文本。 */
@@ -656,6 +684,56 @@ public class PregTaskServiceImpl implements IPregTaskService {
             taskMapper.complete(task.getId(), leaseToken, PregnancyConstants.TASK_UNKNOWN,
                     task.getStageJson(), null, null, null, PregnancyTimeUtils.now().toLocalDateTime());
         }
+    }
+
+    /**
+     * 按顺序发送多条提醒，并记录已发送条数。
+     *
+     * <p>每条成功后才推进 {@code stage.sent}；被频率限制退回重试时从下一条继续，
+     * 不会把已送达的板块重复推送。结果不明时整体按 UNKNOWN 处理，不自动重发。</p>
+     *
+     * @param task       任务
+     * @param leaseToken 租约令牌
+     * @param messages   按发送顺序排列的消息
+     * @param now        当前时刻
+     */
+    private void sendReminders(PregTask task, String leaseToken, List<String> messages, OffsetDateTime now) {
+        String webhookKey = PregnancyConfig.wecomKey();
+        if (webhookKey == null || webhookKey.isBlank() || !PregnancyConfig.wecomEnabled()) {
+            finishSkipped(task, leaseToken, "WECOM_DISABLED");
+            return;
+        }
+        JSONObject stage = parseObject(task.getStageJson());
+        stage.put("stage", "SEND");
+        stage.put("total", messages.size());
+        int sent = stage.getIntValue("sent", 0);
+        stage.put("sent", sent);
+        touchStage(task, leaseToken, stage);
+
+        var client = weComClient();
+        for (int index = sent; index < messages.size(); index++) {
+            var response = client.sendText(webhookKey, messages.get(index));
+            if (response != null && response.isSuccess()) {
+                stage.put("sent", index + 1);
+                touchStage(task, leaseToken, stage);
+                continue;
+            }
+            String error = response == null ? "无响应" : response.getErrmsg();
+            boolean definiteFailure = error != null && (error.contains("频率") || error.contains("超过限制"));
+            if (definiteFailure) {
+                failTask(task, leaseToken, "WECOM_RATE_LIMITED", error, stage.toJSONString());
+            } else {
+                taskMapper.complete(task.getId(), leaseToken, PregnancyConstants.TASK_UNKNOWN,
+                        stage.toJSONString(), null, null, null, PregnancyTimeUtils.now().toLocalDateTime());
+            }
+            return;
+        }
+        JSONObject done = parseObject(task.getStageJson());
+        done.put("stage", "SENT");
+        done.put("sent", messages.size());
+        taskMapper.complete(task.getId(), leaseToken, PregnancyConstants.TASK_SUCCEEDED,
+                done.toJSONString(), null, null, now.toLocalDateTime(),
+                PregnancyTimeUtils.now().toLocalDateTime());
     }
 
     /**
