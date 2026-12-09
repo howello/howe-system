@@ -153,6 +153,12 @@ public class CalendarDayVO {
         @Schema(description = "时刻")
         private String dueTime;
 
+        @Schema(description = "是否为周期性任务")
+        private Boolean repeatDaily;
+
+        @Schema(description = "周期提醒间隔天数")
+        private Integer repeatIntervalDays;
+
         @Schema(description = "待办版本")
         private Integer version;
     }

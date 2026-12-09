@@ -596,16 +596,55 @@ public class PregTaskServiceImpl implements IPregTaskService {
         sendReminder(task, leaseToken, content, now);
     }
 
-    /** 组装待办推送文案；周期任务写明间隔，一次性任务只写日期与时刻。 */
+    /**
+     * 组装待办推送文案
+     *
+     * <p>语气放轻：先问候、再讲清楚「什么时候做什么」，最后一句温和收尾；
+     * 周期任务额外说明节奏与下一次的日期，避免重复提醒带来的压力感。</p>
+     *
+     * @param todo 待办
+     * @return 推送文本
+     */
     private String buildTodoReminderText(PregTodo todo) {
-        StringBuilder content = new StringBuilder("【宝宝 · 待办提醒】\n").append(todo.getTitle())
-                .append("\n").append(PregnancyTimeUtils.formatDate(todo.getDueDate()))
-                .append(" ").append(todo.getDueTime().toString(), 0, 5);
-        if (Boolean.TRUE.equals(todo.getRepeatDaily())) {
-            content.append("，每 ").append(todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays())
-                    .append(" 天");
+        String time = todo.getDueTime().toString().substring(0, 5);
+        String date = PregnancyTimeUtils.formatDate(todo.getDueDate());
+        boolean repeat = Boolean.TRUE.equals(todo.getRepeatDaily());
+        int interval = todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays();
+        String greeting = greetingOf(time);
+        StringBuilder content = new StringBuilder("【宝宝 · ")
+                .append(greeting).append("】\n\n")
+                .append("该「").append(todo.getTitle()).append("」啦～\n")
+                .append("今天的安排：").append(date).append(" ").append(time);
+        if (repeat) {
+            content.append("\n节奏：每 ").append(interval).append(" 天一次")
+                    .append("，下一次是 ").append(PregnancyTimeUtils.formatDate(todo.getDueDate().plusDays(interval)));
+        } else {
+            content.append("\n这件事只提醒这一次");
         }
-        return content.append("\n请打开「宝宝」查看待办。").toString();
+        if (todo.getNote() != null && !todo.getNote().isBlank()) {
+            content.append("\n小提示：").append(todo.getNote().trim());
+        }
+        content.append("\n\n").append(repeat
+                        ? "慢慢来，按自己的节奏就好。愿你今天也被好好照顾 🌿"
+                        : "忙完记得回来勾掉它，今天也辛苦啦 🌿")
+                .append("\n打开「宝宝」就能看到这条待办。");
+        return content.toString();
+    }
+
+    /** 按提醒时刻选择温和的问候语。 */
+    private String greetingOf(String time) {
+        int hour;
+        try {
+            hour = Integer.parseInt(time.substring(0, 2));
+        } catch (RuntimeException e) {
+            return "待办提醒";
+        }
+        if (hour < 6) return "夜深了，轻轻提醒一下";
+        if (hour < 11) return "早安，今天的第一件小事";
+        if (hour < 14) return "午间小提醒";
+        if (hour < 18) return "下午好，别忘了这件事";
+        if (hour < 22) return "晚上好，慢慢来";
+        return "睡前再看一眼";
     }
 
     /** 根据发送时最新的规则、孕期配置及素材生成通知。 */

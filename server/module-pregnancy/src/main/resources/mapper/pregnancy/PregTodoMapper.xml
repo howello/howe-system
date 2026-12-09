@@ -270,7 +270,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </update>
 
     <select id="selectByDay" resultMap="TodoResult">
-        select t.id, t.title, t.done, t.due_time, t.version
+        select t.id, t.title, t.done, t.due_time, t.repeat_daily, t.repeat_interval_days, t.version
         from preg_todo t
         where t.due_date = #{dueDate} and <include refid="visibleTodo"/>
         order by t.done asc, t.due_time asc, t.id asc

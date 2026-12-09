@@ -294,6 +294,8 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             item.setTitle(todo.getTitle());
             item.setDone(todo.getDone());
             item.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
+            item.setRepeatDaily(todo.getRepeatDaily());
+            item.setRepeatIntervalDays(todo.getRepeatIntervalDays());
             item.setVersion(todo.getVersion());
             result.add(item);
         }
