@@ -45,22 +45,14 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         limit #{limit}
     </select>
 
-    <insert id="enqueueDailyTodoReminders">
-        insert into preg_task (
-            kind, business_id, dedup_key, payload_json, stage_json, status, max_attempts,
-            next_run_at, create_time, update_time
-        )
-        select 'TODO_REMINDER', t.id, concat('TODO_DAILY:', t.id, ':', #{date}),
-               json_object('date', date_format(#{date}, '%Y-%m-%d')), json_object(), 'PENDING', #{maxAttempts},
-               timestamp(#{date}, t.due_time), now(3), now(3)
-        from preg_todo t
-        left join preg_task existing on existing.dedup_key = concat('TODO_DAILY:', t.id, ':', #{date})
-        where t.del_flag = '0' and t.done = 0 and t.repeat_daily = 1
-          and mod(datediff(#{date}, t.due_date), t.repeat_interval_days) = 0
-          and t.due_date &lt;= #{date} and t.due_time between #{from} and #{to}
-          and existing.id is null
-        on duplicate key update id = preg_task.id
-    </insert>
+    <select id="selectPendingByBusiness" resultMap="TaskResult">
+        select <include refid="selectTaskColumns"/>
+        from preg_task t
+        where t.kind = #{kind} and t.business_id = #{businessId}
+          and t.del_flag = '0' and t.status in ('PENDING', 'RETRY_WAIT')
+        order by t.id desc
+        limit 1
+    </select>
 
     <update id="claim">
         update preg_task

@@ -41,7 +41,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -83,6 +82,8 @@ public class PregTaskServiceImpl implements IPregTaskService {
 
     private final PregTodoMapper todoMapper;
 
+    private final com.howe.pregnancy.service.IPregTodoService todoService;
+
     private final PregnancyAccessGuard accessGuard;
 
     private final AiClient aiClient;
@@ -104,6 +105,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
      * @param bagMapper    待产包数据层
      * @param checkupMapper 产检数据层
      * @param todoMapper 待办数据层
+     * @param todoService 待办服务
      * @param accessGuard  访问守卫
      * @param aiClient     AI 网关
      * @param seedProvider 物品介绍种子
@@ -114,6 +116,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
                                PregBagMapper bagMapper,
                                PregCheckupMapper checkupMapper,
                                PregTodoMapper todoMapper,
+                               com.howe.pregnancy.service.IPregTodoService todoService,
                                PregnancyAccessGuard accessGuard,
                                AiClient aiClient,
                                PregnancySeedProvider seedProvider,
@@ -123,6 +126,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
         this.bagMapper = bagMapper;
         this.checkupMapper = checkupMapper;
         this.todoMapper = todoMapper;
+        this.todoService = todoService;
         this.accessGuard = accessGuard;
         this.aiClient = aiClient;
         this.seedProvider = seedProvider;
@@ -252,9 +256,9 @@ public class PregTaskServiceImpl implements IPregTaskService {
             log.warn("孕期导出过期扫描失败", e);
         }
         try {
-            enqueueDailyTodoReminders(PregnancyTimeUtils.now());
+            enqueueDueTodoReminders(PregnancyTimeUtils.now());
         } catch (RuntimeException e) {
-            log.warn("孕期待办每日提醒排程失败", e);
+            log.warn("孕期待办到点提醒排程失败", e);
         }
         try {
             enqueueCalendarReminders(PregnancyTimeUtils.now());
@@ -280,20 +284,21 @@ public class PregTaskServiceImpl implements IPregTaskService {
         }
     }
 
-    /** 扫描业务时区内仍可发送的提醒，跨午夜时同时检查上一天。 */
-    private void enqueueDailyTodoReminders(OffsetDateTime now) {
-        if (!PregnancyConfig.wecomEnabled() || PregnancyConfig.wecomKey().isBlank()) {
-            return;
+    /**
+     * 扫描已到点的普通待办
+     *
+     * <p>扫描独立于企微开关：即使通道关闭也要登记已处理并推进周期。
+     * 每个系列的续期与提前完成共用服务端同一套去重逻辑，产检关联条目不进入这条链路。</p>
+     */
+    private void enqueueDueTodoReminders(OffsetDateTime now) {
+        List<Long> ids = todoMapper.selectDueTodoIds(now.toLocalDateTime(), CLAIM_BATCH);
+        for (Long id : ids) {
+            try {
+                todoService.processDue(id);
+            } catch (RuntimeException e) {
+                log.warn("孕期待办到点处理失败：todoId={}", id, e);
+            }
         }
-        OffsetDateTime cutoff = now.minusMinutes(PregnancyConfig.reminderLateMinutes());
-        LocalDate today = now.toLocalDate();
-        int maxAttempts = PregnancyConfig.taskMaxAttempts();
-        if (cutoff.toLocalDate().isBefore(today)) {
-            taskMapper.enqueueDailyTodoReminders(cutoff.toLocalDate(), cutoff.toLocalTime(),
-                    LocalTime.of(23, 59, 59), maxAttempts);
-        }
-        LocalTime from = cutoff.toLocalDate().equals(today) ? cutoff.toLocalTime() : LocalTime.MIDNIGHT;
-        taskMapper.enqueueDailyTodoReminders(today, from, now.toLocalTime(), maxAttempts);
     }
 
     /** 按本地业务日期核对到期规则，跨午夜仍保留现有补发窗口。 */
@@ -549,21 +554,58 @@ public class PregTaskServiceImpl implements IPregTaskService {
         sendReminder(task, leaseToken, buildReminderText(checkup), now);
     }
 
-    /** 发送前重新读取待办，确保完成、删除或关闭提醒后不再发送。 */
+    /**
+     * 发送前重新读取待办
+     *
+     * <p>待办已完成、已删除或系列已停止时不再发送；周期待办在发送前读取首条停用标记。
+     * 计划日期以本条实际待办为准，不再按 repeat_daily 重扫同一条记录。</p>
+     */
     private void runTodoReminder(PregTask task, String leaseToken) {
-        PregTodo todo = todoMapper.selectById(task.getBusinessId());
-        LocalDate date = LocalDate.parse(parseObject(task.getPayloadJson()).getString("date"));
-        if (todo == null || Boolean.TRUE.equals(todo.getDone()) || !Boolean.TRUE.equals(todo.getRepeatDaily())
-                || todo.getDueTime() == null || todo.getDueDate().isAfter(date)
-                || java.time.temporal.ChronoUnit.DAYS.between(todo.getDueDate(), date) % (todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays()) != 0) {
+        PregTodo todo = todoMapper.selectAnyById(task.getBusinessId());
+        if (todo == null || !"0".equals(todo.getDelFlag()) || Boolean.TRUE.equals(todo.getDone())
+                || todo.getDueTime() == null || todo.getDueDate() == null) {
             finishSkipped(task, leaseToken, "TODO_REMINDER_INACTIVE");
             return;
         }
+        if (todo.getSeriesId() != null) {
+            PregTodo head = todoMapper.selectAnyById(todo.getSeriesId());
+            if (head == null || head.getSeriesStoppedAt() != null) {
+                finishSkipped(task, leaseToken, "TODO_SERIES_STOPPED");
+                return;
+            }
+        }
         OffsetDateTime now = PregnancyTimeUtils.now();
-        if (!isReminderDue(task, leaseToken, date.atTime(todo.getDueTime()), now.toLocalDateTime())) return;
-        String content = "【宝宝 · 待办提醒】\n" + todo.getTitle()
-                + "\n每 " + (todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays()) + " 天 " + todo.getDueTime() + "\n请打开「宝宝」查看待办。";
+        LocalDateTime scheduled = todo.getDueDate().atTime(todo.getDueTime());
+        // 排程后又被编辑时，任务时刻会早于待办新时刻，此时交给重新排程后的任务发送。
+        if (task.getNextRunAt() != null
+                && task.getNextRunAt().toLocalDateTime().isBefore(scheduled)) {
+            finishSkipped(task, leaseToken, "TODO_REMINDER_RESCHEDULED");
+            return;
+        }
+        if (scheduled.isAfter(now.toLocalDateTime())) {
+            taskMapper.fail(task.getId(), leaseToken, PregnancyConstants.TASK_PENDING, null,
+                    Math.max(0, task.getAttempt() - 1), task.getMaxAttempts(), scheduled, null,
+                    now.toLocalDateTime());
+            return;
+        }
+        if (scheduled.plusMinutes(PregnancyConfig.reminderLateMinutes()).isBefore(now.toLocalDateTime())) {
+            finishSkipped(task, leaseToken, "REMINDER_LATE");
+            return;
+        }
+        String content = buildTodoReminderText(todo);
         sendReminder(task, leaseToken, content, now);
+    }
+
+    /** 组装待办推送文案；周期任务写明间隔，一次性任务只写日期与时刻。 */
+    private String buildTodoReminderText(PregTodo todo) {
+        StringBuilder content = new StringBuilder("【宝宝 · 待办提醒】\n").append(todo.getTitle())
+                .append("\n").append(PregnancyTimeUtils.formatDate(todo.getDueDate()))
+                .append(" ").append(todo.getDueTime().toString(), 0, 5);
+        if (Boolean.TRUE.equals(todo.getRepeatDaily())) {
+            content.append("，每 ").append(todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays())
+                    .append(" 天");
+        }
+        return content.append("\n请打开「宝宝」查看待办。").toString();
     }
 
     /** 根据发送时最新的规则、孕期配置及素材生成通知。 */

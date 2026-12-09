@@ -95,8 +95,11 @@ public final class PregnancyConstants {
     /** 任务类型：提醒 */
     public static final String TASK_REMINDER = "REMINDER";
 
-    /** 任务类型：待办每日提醒 */
+    /** 任务类型：待办到点提醒（一次性与周期各期共用） */
     public static final String TASK_TODO_REMINDER = "TODO_REMINDER";
+
+    /** 普通一次性待办未选时刻时的默认时刻 */
+    public static final String DEFAULT_TODO_TIME = "08:00";
 
     /** 任务类型：按孕期提醒规则周期发送 */
     public static final String TASK_RULE_REMINDER = "RULE_REMINDER";

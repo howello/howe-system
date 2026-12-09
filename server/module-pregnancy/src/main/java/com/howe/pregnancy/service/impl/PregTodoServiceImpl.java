@@ -1,46 +1,71 @@
 package com.howe.pregnancy.service.impl;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.howe.common.utils.SecurityUtils;
+import com.howe.pregnancy.constant.PregnancyConstants;
+import com.howe.pregnancy.domain.PregTask;
 import com.howe.pregnancy.domain.PregTodo;
+import com.howe.pregnancy.domain.dto.TodoBatchCreateBody;
 import com.howe.pregnancy.domain.dto.TodoCreateBody;
 import com.howe.pregnancy.domain.dto.TodoUpdateBody;
 import com.howe.pregnancy.domain.vo.TodoVO;
+import com.howe.pregnancy.mapper.PregTaskMapper;
 import com.howe.pregnancy.mapper.PregTodoMapper;
 import com.howe.pregnancy.service.IPregTodoService;
 import com.howe.pregnancy.util.PregnancyAccessGuard;
+import com.howe.pregnancy.util.PregnancyConfig;
 import com.howe.pregnancy.util.PregnancyException;
 import com.howe.pregnancy.util.PregnancyTimeUtils;
 import com.howe.pregnancy.util.RequestHashUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 待办服务实现
  *
- * <p>待办允许未来日期，也允许提前勾选完成；完成人与完成时刻由服务端填充。
- * 待办不算实际记录，不参与指标统计和「当天已有记录」的判定。</p>
+ * <p>每个时刻一条实际待办，周期待办以首条 ID 作为系列 ID 逐期生成。
+ * 到点续期与提前完成共用同一套「标记本期已处理 + 生成下一期」逻辑，
+ * 企业微信关闭或发送失败都不影响下一期生成。</p>
+ *
+ * <p>系列中始终最多只有一条 {@code processed_at} 为空的待续期记录；
+ * 停机错过多期时直接接到原日程的最新一期，中间漏掉的期次不补建、不补发。</p>
  *
  * @author howe
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PregTodoServiceImpl implements IPregTodoService {
 
+    /** 同步任务单批处理上限 */
+    private static final int MIGRATE_BATCH = 200;
+
+    /** 每次保存允许的时刻数上限 */
+    private static final int MAX_TIMES_PER_SAVE = 24;
+
+    /** 本实例是否已完成一次旧数据迁移，避免定时任务反复全表扫描 */
+    private final java.util.concurrent.atomic.AtomicBoolean migrated = new java.util.concurrent.atomic.AtomicBoolean();
+
     private final PregTodoMapper todoMapper;
 
-    private final PregnancyAccessGuard accessGuard;
+    private final PregTaskMapper taskMapper;
 
-    /** 旧客户端未传间隔时沿用每日提醒。 */
-    private int intervalDays(Integer days) {
-        if (days == null) return 1;
-        if (days < 1 || days > 30) throw PregnancyException.invalid("提醒周期应在 1 至 30 天之间");
-        return days;
-    }
+    private final PregnancyAccessGuard accessGuard;
 
     @Override
     public List<TodoVO> list(Boolean done, LocalDate from, LocalDate to) {
@@ -57,98 +82,326 @@ public class PregTodoServiceImpl implements IPregTodoService {
     @Transactional(rollbackFor = Exception.class)
     public TodoVO create(TodoCreateBody body) {
         accessGuard.requireWritable();
-        String requestId = body.getRequestId() == null ? null : body.getRequestId().trim();
-        LocalDate dueDate = PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期");
-        LocalTime dueTime = PregnancyTimeUtils.parseOptionalTime(body.getDueTime(), "待办时刻");
-        boolean repeatDaily = Boolean.TRUE.equals(body.getRepeatDaily());
-        int interval = intervalDays(body.getRepeatIntervalDays());
-        requireReminderTime(repeatDaily, dueTime);
-        // 保留单次待办的请求摘要，兼容旧客户端及尚未完成的请求重试。
-        String hash = repeatDaily
-                ? RequestHashUtils.hash(body.getTitle(), body.getDueDate(), body.getDueTime(), body.getNote(), true)
-                : RequestHashUtils.hash(body.getTitle(), body.getDueDate(), body.getDueTime(), body.getNote());
-
-        if (repeatDaily && interval > 1) {
-            hash = RequestHashUtils.hash(hash, interval);
+        if ((body.getDueTime() == null || body.getDueTime().isBlank())
+                && !Boolean.TRUE.equals(body.getRepeatDaily())) {
+            // 普通一次性待办未选时刻时使用默认 08:00；周期任务必须明确选择时刻。
+            body.setDueTime(PregnancyConstants.DEFAULT_TODO_TIME);
         }
+        TodoBatchCreateBody batch = new TodoBatchCreateBody();
+        batch.setRequestId(body.getRequestId());
+        batch.setTitle(body.getTitle());
+        batch.setDueDate(body.getDueDate());
+        batch.setDueTimes(List.of(body.getDueTime() == null ? "" : body.getDueTime()));
+        batch.setRepeatDaily(body.getRepeatDaily());
+        batch.setRepeatIntervalDays(body.getRepeatIntervalDays());
+        batch.setNote(body.getNote());
+        List<Long> ids = createBatchInternal(batch, false);
+        return toVO(todoMapper.selectAnyById(ids.get(0)));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<TodoVO> createBatch(TodoBatchCreateBody body) {
+        accessGuard.requireWritable();
+        return createBatchInternal(body, true).stream()
+                .map(id -> toVO(todoMapper.selectAnyById(id)))
+                .toList();
+    }
+
+    /**
+     * 批量创建的内部实现
+     *
+     * <p>时刻去重并按时间排序；批量标识、请求号与排序序号计算 SHA-256 作为每行请求 ID，
+     * 整批内容摘要写入 request_hash。重试时逐行核对摘要，相同则读回原记录，不同则返回冲突。</p>
+     *
+     * @param body       请求
+     * @param batchStyle 是否使用批量幂等规则
+     * @return 待办 ID 列表
+     */
+    private List<Long> createBatchInternal(TodoBatchCreateBody body, boolean batchStyle) {
+        LocalDate dueDate = PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期");
+        boolean repeat = Boolean.TRUE.equals(body.getRepeatDaily());
+        List<LocalTime> times = normalizeTimes(body.getDueTimes());
+        if (!repeat && times.isEmpty()) {
+            // 普通一次性待办未选时刻时可直接使用默认 08:00。
+            times = List.of(LocalTime.parse(PregnancyConstants.DEFAULT_TODO_TIME));
+        }
+        requireTimes(times);
+        int interval = intervalDays(body.getRepeatIntervalDays());
+        String title = body.getTitle().trim();
+        String requestId = body.getRequestId() == null ? null : body.getRequestId().trim();
+        String digest = batchStyle
+                ? RequestHashUtils.hash(title, dueDate, times, body.getNote(), repeat, interval)
+                : legacyDigest(title, body.getDueDate(), times.get(0).toString(), body.getNote(), repeat, interval);
+        List<Long> ids = new ArrayList<>();
         if (requestId != null && !requestId.isEmpty()) {
-            PregTodo existing = todoMapper.selectByRequest(requestId);
-            if (existing != null) {
-                if (!hash.equals(existing.getRequestHash())) {
+            for (int index = 0; index < times.size(); index++) {
+                PregTodo existing = todoMapper.selectByRequest(rowRequestId(requestId, index, batchStyle));
+                if (existing == null) {
+                    continue;
+                }
+                if (!digest.equals(existing.getRequestHash())) {
                     throw PregnancyException.idempotencyConflict(requestId);
                 }
                 if ("2".equals(existing.getDelFlag())) {
                     throw PregnancyException.requestConsumed(requestId);
                 }
-                return toVO(existing);
+                ids.add(existing.getId());
+            }
+            if (!ids.isEmpty()) {
+                if (ids.size() != times.size()) {
+                    throw PregnancyException.idempotencyConflict(requestId);
+                }
+                return ids;
             }
         }
+        for (int index = 0; index < times.size(); index++) {
+            PregTodo todo = new PregTodo();
+            todo.setTitle(title);
+            todo.setDueDate(dueDate);
+            todo.setDueTime(times.get(index));
+            todo.setRepeatDaily(repeat);
+            // 数据库中该列非空；一次性任务保留默认间隔但不参与续期。
+            todo.setRepeatIntervalDays(interval);
+            todo.setNote(body.getNote());
+            todo.setDone(Boolean.FALSE);
+            todo.setRequestId(requestId == null || requestId.isEmpty() ? null
+                    : rowRequestId(requestId, index, batchStyle));
+            todo.setRequestHash(digest);
+            todo.setCreateBy(SecurityUtils.getUsername());
+            if (repeat) {
+                todo.setOccurrenceNo(1);
+            }
+            todoMapper.insert(todo);
+            if (repeat) {
+                // 首条在同一事务内把系列 ID 回填为自身主键。
+                todoMapper.bindSeries(todo.getId());
+            }
+            ids.add(todo.getId());
+        }
+        return ids;
+    }
 
-        PregTodo todo = new PregTodo();
-        todo.setTitle(body.getTitle().trim());
-        todo.setDueDate(dueDate);
-        todo.setDueTime(dueTime);
-        todo.setRepeatDaily(repeatDaily);
-        todo.setRepeatIntervalDays(interval);
-        todo.setNote(body.getNote());
-        todo.setDone(Boolean.FALSE);
-        todo.setRequestId(requestId == null || requestId.isEmpty() ? null : requestId);
-        todo.setRequestHash(hash);
-        todo.setCreateBy(SecurityUtils.getUsername());
-        todoMapper.insert(todo);
-        return toVO(todoMapper.selectById(todo.getId()));
+    /** 旧版单条创建的请求摘要保持兼容。 */
+    private String legacyDigest(String title, String dueDateText, String dueTimeText, String note,
+                                boolean repeat, int interval) {
+        String hash = repeat
+                ? RequestHashUtils.hash(title, dueDateText, dueTimeText, note, true)
+                : RequestHashUtils.hash(title, dueDateText, dueTimeText, note);
+        return repeat && interval > 1 ? RequestHashUtils.hash(hash, interval) : hash;
+    }
+
+    /** 批量请求按去重时刻的排序序号派生每行请求 ID。 */
+    private String rowRequestId(String requestId, int index, boolean batchStyle) {
+        // 批量标识与排序序号计算 SHA-256，避免拼接后超出 request_id 的 64 字符上限。
+        return batchStyle ? RequestHashUtils.hash("TODO_BATCH", requestId, index + 1) : requestId;
+    }
+
+    /** 时刻规范化：去空、去重并按时间排序。 */
+    private List<LocalTime> normalizeTimes(List<String> raw) {
+        Set<LocalTime> times = new LinkedHashSet<>();
+        if (raw != null) {
+            for (String text : raw) {
+                LocalTime time = PregnancyTimeUtils.parseOptionalTime(text, "待办时刻");
+                if (time != null) {
+                    times.add(time);
+                }
+            }
+        }
+        if (times.size() > MAX_TIMES_PER_SAVE) {
+            throw PregnancyException.invalid("单次最多选择 " + MAX_TIMES_PER_SAVE + " 个时刻");
+        }
+        List<LocalTime> result = new ArrayList<>(times);
+        result.sort(Comparator.naturalOrder());
+        return result;
+    }
+
+    /** 手动待办必须至少有一个时刻。 */
+    private void requireTimes(List<LocalTime> times) {
+        if (times.isEmpty()) {
+            throw PregnancyException.invalid("请至少选择一个时刻");
+        }
+    }
+
+    /** 旧客户端未传间隔时沿用每日提醒。 */
+    private int intervalDays(Integer days) {
+        if (days == null) return 1;
+        if (days < 1 || days > 30) throw PregnancyException.invalid("提醒周期应在 1 至 30 天之间");
+        return days;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public TodoVO update(Long id, TodoUpdateBody body) {
         accessGuard.requireWritable();
-        PregTodo existing = todoMapper.selectById(id);
-        if (existing == null) {
+        PregTodo snapshot = todoMapper.selectAnyById(id);
+        if (snapshot == null || !"0".equals(snapshot.getDelFlag())) {
             throw PregnancyException.notFound();
         }
-        if (body.getVersion() == null) {
-            throw PregnancyException.versionConflict();
-        }
-        if (body.getTitle() != null) {
-            if (body.getTitle().isBlank()) {
-                throw PregnancyException.invalid("待办标题不能为空");
-            }
-            existing.setTitle(body.getTitle().trim());
-        }
-        if (body.getDueDate() != null && !body.getDueDate().isBlank()) {
-            existing.setDueDate(PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期"));
-        }
-        if (body.getDueTime() != null) {
-            existing.setDueTime(body.getDueTime().isBlank() ? null
-                    : PregnancyTimeUtils.parseOptionalTime(body.getDueTime(), "待办时刻"));
-        }
-        if (body.getRepeatDaily() != null) {
-            existing.setRepeatDaily(body.getRepeatDaily());
-        }
-        if (body.getRepeatIntervalDays() != null) existing.setRepeatIntervalDays(intervalDays(body.getRepeatIntervalDays()));
-        requireReminderTime(Boolean.TRUE.equals(existing.getRepeatDaily()), existing.getDueTime());
-        if (body.getNote() != null) {
-            existing.setNote(body.getNote());
-        }
-        if (body.getDone() != null) {
-            boolean wasDone = Boolean.TRUE.equals(existing.getDone());
-            if (body.getDone() && !wasDone) {
-                existing.setDone(Boolean.TRUE);
-                existing.setDoneAt(com.howe.pregnancy.util.PregnancyTimeUtils.now());
-                existing.setDoneBy(SecurityUtils.getUserId());
-            } else if (!body.getDone() && wasDone) {
-                existing.setDone(Boolean.FALSE);
-                existing.setDoneAt(null);
-                existing.setDoneBy(null);
+        PregTodo head = null;
+        if (snapshot.getSeriesId() != null) {
+            // 统一先锁首条，再锁所选条目，与定时续期保持相同加锁顺序。
+            head = todoMapper.selectSeriesHeadForUpdate(snapshot.getSeriesId());
+            if (head == null || head.getSeriesStoppedAt() != null) {
+                throw PregnancyException.notFound();
             }
         }
-        existing.setVersion(body.getVersion());
-        existing.setUpdateBy(SecurityUtils.getUsername());
-        if (todoMapper.update(existing) == 0) {
+        PregTodo current = todoMapper.selectByIdForUpdate(id);
+        if (current == null || !"0".equals(current.getDelFlag())) {
+            throw PregnancyException.notFound();
+        }
+        if (body.getVersion() == null || !body.getVersion().equals(current.getVersion())) {
             throw PregnancyException.versionConflict();
         }
-        return toVO(todoMapper.selectById(id));
+        boolean repeat = Boolean.TRUE.equals(current.getRepeatDaily());
+        if (body.getRepeatDaily() != null && Boolean.TRUE.equals(body.getRepeatDaily()) != repeat) {
+            throw PregnancyException.invalid("待办类型创建后不可修改");
+        }
+        boolean doneOnly = body.getDone() != null && isContentUnchanged(body);
+        if (doneOnly) {
+            return toggleDone(current, head, body);
+        }
+        List<LocalTime> extraTimes = normalizeTimes(body.getExtraDueTimes());
+        LocalDate dueDate = body.getDueDate() == null || body.getDueDate().isBlank()
+                ? current.getDueDate() : PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期");
+        LocalTime dueTime = body.getDueTime() == null
+                ? current.getDueTime()
+                : (body.getDueTime().isBlank() ? null : PregnancyTimeUtils.parseOptionalTime(body.getDueTime(), "待办时刻"));
+        if (dueTime == null && current.getCheckupId() == null) {
+            // 手动待办不允许以空时间保存；产检预约待办仍可按原规则留空时刻。
+            dueTime = LocalTime.parse(PregnancyConstants.DEFAULT_TODO_TIME);
+        }
+        int interval = intervalDays(body.getRepeatIntervalDays() == null
+                ? current.getRepeatIntervalDays() : body.getRepeatIntervalDays());
+        String title = body.getTitle() == null || body.getTitle().isBlank()
+                ? current.getTitle() : body.getTitle().trim();
+        String note = body.getNote() == null ? current.getNote() : body.getNote();
+
+        if (!repeat) {
+            current.setTitle(title);
+            current.setDueDate(dueDate);
+            current.setDueTime(dueTime);
+            current.setRepeatIntervalDays(interval);
+            current.setNote(note);
+            current.setVersion(body.getVersion());
+            current.setUpdateBy(SecurityUtils.getUsername());
+            if (todoMapper.update(current) == 0) {
+                throw PregnancyException.versionConflict();
+            }
+            createExtra(title, note, dueDate, dueTime, false, interval, extraTimes);
+            return toVO(todoMapper.selectAnyById(id));
+        }
+
+        // 按所选条目的版本校验；修改从所选这条起对后续条目一起生效。
+        List<PregTodo> rows = todoMapper.selectSeriesFromForUpdate(current.getSeriesId(),
+                current.getOccurrenceNo());
+        if (rows.isEmpty() || !Objects.equals(rows.get(0).getId(), current.getId())) {
+            throw PregnancyException.versionConflict();
+        }
+        long shift = ChronoUnit.DAYS.between(current.getDueDate(), dueDate);
+        for (PregTodo row : rows) {
+            if (Objects.equals(row.getId(), current.getId())) {
+                if (row.getProcessedAt() == null) {
+                    if (todoMapper.updatePendingOccurrence(row.getId(), title, note, dueDate, dueTime,
+                            Boolean.TRUE, interval, body.getVersion(), SecurityUtils.getUsername()) == 0) {
+                        throw PregnancyException.versionConflict();
+                    }
+                } else if (todoMapper.updateOccurrence(row.getId(), title, note, dueDate, dueTime,
+                        Boolean.TRUE, interval, body.getVersion(), SecurityUtils.getUsername()) == 0) {
+                    throw PregnancyException.versionConflict();
+                }
+                syncRowReminder(todoMapper.selectAnyById(row.getId()));
+                continue;
+            }
+            if (row.getProcessedAt() != null) {
+                // 已提醒或已完成的历史记录保持原样。
+                continue;
+            }
+            LocalDate targetDate = row.getDueDate() == null ? null : row.getDueDate().plusDays(shift);
+            if (todoMapper.updatePendingOccurrence(row.getId(), title, note, targetDate, dueTime,
+                    Boolean.TRUE, interval, row.getVersion(), SecurityUtils.getUsername()) == 0) {
+                throw PregnancyException.versionConflict();
+            }
+            syncRowReminder(todoMapper.selectAnyById(row.getId()));
+        }
+        // 周期规则变更额外递增首条版本；操作对象恰好是首条时已由上方更新递增，只算一次。
+        if (!Objects.equals(head.getId(), current.getId())
+                && todoMapper.bumpSeriesHeadVersion(head.getId(), head.getVersion()) == 0) {
+            throw PregnancyException.versionConflict();
+        }
+        createExtra(title, note, dueDate, dueTime, true, interval, extraTimes);
+        return toVO(todoMapper.selectAnyById(id));
+    }
+
+    /** 内容字段是否都没有变化（只切换完成状态）。 */
+    private boolean isContentUnchanged(TodoUpdateBody body) {
+        return (body.getTitle() == null || body.getTitle().isBlank())
+                && (body.getDueDate() == null || body.getDueDate().isBlank())
+                && body.getDueTime() == null
+                && body.getRepeatDaily() == null
+                && body.getRepeatIntervalDays() == null
+                && body.getNote() == null
+                && (body.getExtraDueTimes() == null || body.getExtraDueTimes().isEmpty());
+    }
+
+    /** 编辑时另加的时刻各自建立独立待办，周期任务同样只生成开始日期首条。 */
+    private void createExtra(String title, String note, LocalDate dueDate, LocalTime sourceTime,
+                             boolean repeat, int interval, List<LocalTime> extraTimes) {
+        if (extraTimes == null || extraTimes.isEmpty()) {
+            return;
+        }
+        for (LocalTime time : extraTimes) {
+            if (Objects.equals(sourceTime, time)) {
+                continue;
+            }
+            PregTodo extra = new PregTodo();
+            extra.setTitle(title);
+            extra.setDueDate(dueDate);
+            extra.setDueTime(time);
+            extra.setRepeatDaily(repeat);
+            extra.setRepeatIntervalDays(interval);
+            extra.setNote(note);
+            extra.setDone(Boolean.FALSE);
+            extra.setCreateBy(SecurityUtils.getUsername());
+            if (repeat) {
+                extra.setOccurrenceNo(1);
+            }
+            todoMapper.insert(extra);
+            if (repeat) {
+                todoMapper.bindSeries(extra.getId());
+            }
+        }
+    }
+
+    /** 只切换完成状态；周期提前完成时立即生成下一期。 */
+    private TodoVO toggleDone(PregTodo current, PregTodo head, TodoUpdateBody body) {
+        boolean wasDone = Boolean.TRUE.equals(current.getDone());
+        if (body.getDone() && !wasDone) {
+            current.setDone(Boolean.TRUE);
+            current.setDoneAt(PregnancyTimeUtils.now());
+            current.setDoneBy(SecurityUtils.getUserId());
+        } else if (!body.getDone() && wasDone) {
+            current.setDone(Boolean.FALSE);
+            current.setDoneAt(null);
+            current.setDoneBy(null);
+        }
+        current.setVersion(body.getVersion());
+        current.setUpdateBy(SecurityUtils.getUsername());
+        if (todoMapper.update(current) == 0) {
+            throw PregnancyException.versionConflict();
+        }
+        if (body.getDone() && !wasDone) {
+            // 提前完成：本期待发提醒不再发送。
+            taskMapper.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, current.getId(),
+                    PregnancyTimeUtils.now().toLocalDateTime());
+            if (head != null && current.getProcessedAt() == null) {
+                PregTodo locked = todoMapper.selectByIdForUpdate(current.getId());
+                if (locked != null && locked.getProcessedAt() == null) {
+                    advanceSeries(head, locked);
+                }
+            }
+        }
+        return toVO(todoMapper.selectAnyById(current.getId()));
     }
 
     @Override
@@ -158,16 +411,270 @@ public class PregTodoServiceImpl implements IPregTodoService {
         if (version == null) {
             throw PregnancyException.versionConflict();
         }
+        PregTodo snapshot = todoMapper.selectAnyById(id);
+        if (snapshot == null || !"0".equals(snapshot.getDelFlag())) {
+            throw PregnancyException.notFound();
+        }
+        if (snapshot.getSeriesId() != null) {
+            // 统一先锁首条再锁所选条目，随后同事务停止系列。
+            stopSeries(id, version);
+            return;
+        }
+        PregTodo todo = todoMapper.selectByIdForUpdate(id);
+        if (todo == null || !version.equals(todo.getVersion())) {
+            throw PregnancyException.versionConflict();
+        }
         if (todoMapper.logicalDelete(id, version, SecurityUtils.getUsername()) == 0) {
             throw PregnancyException.versionConflict();
         }
     }
 
-    /** 开启周期提醒时必须有发送时刻。 */
-    private void requireReminderTime(boolean repeatDaily, LocalTime dueTime) {
-        if (repeatDaily && dueTime == null) {
-            throw PregnancyException.invalid("开启周期提醒时请选择时间");
+    /** 停止整个时刻的系列：取消待发提醒并隐藏未提醒、未完成的后续记录。 */
+    private void stopSeries(Long id, Integer version) {
+        PregTodo snapshot = todoMapper.selectAnyById(id);
+        if (snapshot == null || snapshot.getSeriesId() == null) {
+            throw PregnancyException.notFound();
         }
+        PregTodo head = todoMapper.selectSeriesHeadForUpdate(snapshot.getSeriesId());
+        if (head == null || head.getSeriesStoppedAt() != null) {
+            throw PregnancyException.notFound();
+        }
+        PregTodo todo = todoMapper.selectByIdForUpdate(id);
+        if (todo == null || !version.equals(todo.getVersion())) {
+            throw PregnancyException.versionConflict();
+        }
+        int expected = Objects.equals(head.getId(), todo.getId()) ? version : head.getVersion();
+        if (todoMapper.stopSeries(head.getId(), PregnancyTimeUtils.now().toLocalDateTime(), expected) == 0) {
+            throw PregnancyException.versionConflict();
+        }
+        int fromNo = todo.getOccurrenceNo() == null ? 1 : todo.getOccurrenceNo();
+        List<PregTodo> rows = todoMapper.selectSeriesFromForUpdate(head.getId(), fromNo);
+        for (PregTodo row : rows) {
+            if (row.getProcessedAt() == null && !Boolean.TRUE.equals(row.getDone())) {
+                taskMapper.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, row.getId(),
+                        PregnancyTimeUtils.now().toLocalDateTime());
+            }
+        }
+        todoMapper.hideUnprocessedFrom(head.getId(), fromNo);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void processDue(Long id) {
+        PregTodo todo = todoMapper.selectAnyById(id);
+        if (todo == null || !"0".equals(todo.getDelFlag())
+                || todo.getCheckupId() != null || todo.getProcessedAt() != null) {
+            return;
+        }
+        if (todo.getSeriesId() == null) {
+            if (todo.getDueTime() == null) {
+                return;
+            }
+            enqueueReminder(todo);
+            todoMapper.markProcessed(todo.getId(), PregnancyTimeUtils.now().toLocalDateTime(), todo.getVersion());
+            return;
+        }
+        PregTodo head = todoMapper.selectSeriesHeadForUpdate(todo.getSeriesId());
+        if (head == null || head.getSeriesStoppedAt() != null) {
+            return;
+        }
+        PregTodo locked = todoMapper.selectByIdForUpdate(id);
+        if (locked == null || locked.getProcessedAt() != null) {
+            return;
+        }
+        enqueueReminder(locked);
+        advanceSeries(head, locked);
+    }
+
+    /**
+     * 周期续期
+     *
+     * <p>标记本期已处理后，按当前计划日期加间隔生成下一期；停机错过多期时
+     * 直接接到原日程最新一期。到点时原本就登记本次提醒；提前完成时只续期。</p>
+     */
+    private void advanceSeries(PregTodo head, PregTodo current) {
+        LocalDateTime processed = PregnancyTimeUtils.now().toLocalDateTime();
+        if (todoMapper.markProcessed(current.getId(), processed, current.getVersion()) == 0) {
+            return;
+        }
+        int interval = current.getRepeatIntervalDays() == null ? 1 : current.getRepeatIntervalDays();
+        LocalTime time = current.getDueTime() == null ? LocalTime.of(8, 0) : current.getDueTime();
+        LocalDate baseDate = current.getDueDate();
+        LocalDateTime cutoff = PregnancyTimeUtils.now().toLocalDateTime()
+                .minusMinutes(PregnancyConfig.reminderLateMinutes());
+        LocalDate nextDate = baseDate.plusDays(interval);
+        LocalDateTime nextAt = nextDate.atTime(time);
+        // 停机跨期：解析到最新已到期的计划日期，中间期次不补建。
+        while (!nextAt.isAfter(cutoff)) {
+            nextDate = nextDate.plusDays(interval);
+            nextAt = nextDate.atTime(time);
+        }
+        int currentNo = current.getOccurrenceNo() == null ? 1 : current.getOccurrenceNo();
+        // 停机跨期时期号按跨过的自然期次递增，避免不同系列之间的期号错位。
+        long skipped = 0;
+        if (interval > 0) {
+            skipped = ChronoUnit.DAYS.between(baseDate.plusDays(interval), nextDate) / interval;
+        }
+        int targetNo = currentNo + 1 + (int) skipped;
+        // 系列中最多只有一条尚未处理的记录；若仍存在则原地推进到最新一期。
+        Long pendingId = todoMapper.selectPendingIdBySeries(head.getId());
+        if (pendingId != null && !Objects.equals(pendingId, current.getId())) {
+            PregTodo pendingNext = todoMapper.selectByIdForUpdate(pendingId);
+            if (pendingNext != null) {
+                todoMapper.movePendingOccurrence(pendingNext.getId(), nextDate, targetNo,
+                        pendingNext.getVersion());
+                enqueueReminder(todoMapper.selectAnyById(pendingNext.getId()));
+            }
+            return;
+        }
+        PregTodo next = new PregTodo();
+        next.setTitle(current.getTitle());
+        next.setNote(current.getNote());
+        next.setDueDate(nextDate);
+        next.setDueTime(time);
+        next.setRepeatDaily(Boolean.TRUE);
+        next.setRepeatIntervalDays(interval);
+        next.setSeriesId(head.getId());
+        next.setOccurrenceNo(targetNo);
+        todoMapper.insertOccurrence(next);
+        // 下一期的提醒按未来计划时刻排程，由任务扫描到点发送。
+        enqueueReminder(todoMapper.selectAnyById(next.getId()));
+    }
+
+    /** 为待办登记企微提醒；企微开关与发送结果都不阻塞下一期。 */
+    private void enqueueReminder(PregTodo todo) {
+        if (todo == null || !"0".equals(todo.getDelFlag()) || Boolean.TRUE.equals(todo.getDone())
+                || todo.getDueDate() == null || todo.getDueTime() == null) {
+            return;
+        }
+        String dedupKey = todoDedupKey(todo.getId(), todo.getDueDate());
+        JSONObject payload = new JSONObject();
+        payload.put("date", todo.getDueDate().toString());
+        payload.put("time", todo.getDueTime().toString());
+        OffsetDateTime executeAt = todo.getDueDate().atTime(todo.getDueTime())
+                .atZone(PregnancyTimeUtils.businessZone()).toOffsetDateTime();
+        // 同一条待办改期时沿用原待发任务，避免同一条记录出现两个未发送任务。
+        PregTask pending = taskMapper.selectPendingByBusiness(PregnancyConstants.TASK_TODO_REMINDER, todo.getId());
+        if (pending != null) {
+            taskMapper.reschedulePending(pending.getId(), todo.getVersion(), payload.toJSONString(),
+                    todo.getDueDate().atTime(todo.getDueTime()));
+            return;
+        }
+        PregTask existing = taskMapper.selectByDedupKey(dedupKey);
+        if (existing != null) {
+            // 已发送、运行中或结果不明的发生标识保留发送保护。
+            return;
+        }
+        PregTask task = new PregTask();
+        task.setKind(PregnancyConstants.TASK_TODO_REMINDER);
+        task.setBusinessId(todo.getId());
+        task.setBusinessVersion(todo.getVersion());
+        task.setDedupKey(dedupKey);
+        task.setPayloadJson(payload.toJSONString());
+        task.setStageJson("{}");
+        task.setStatus(PregnancyConstants.TASK_PENDING);
+        task.setAttempt(0);
+        task.setMaxAttempts(PregnancyConfig.taskMaxAttempts());
+        task.setNextRunAt(executeAt);
+        taskMapper.insert(task);
+    }
+
+    /** 同步尚未提醒的那一期待发任务。 */
+    private void syncRowReminder(PregTodo row) {
+        if (row == null || row.getDueDate() == null || row.getDueTime() == null
+                || row.getProcessedAt() != null) {
+            return;
+        }
+        PregTask task = taskMapper.selectPendingByBusiness(PregnancyConstants.TASK_TODO_REMINDER, row.getId());
+        if (task == null) {
+            return;
+        }
+        JSONObject payload = new JSONObject();
+        payload.put("date", row.getDueDate().toString());
+        payload.put("time", row.getDueTime().toString());
+        taskMapper.reschedulePending(task.getId(), row.getVersion(), payload.toJSONString(),
+                row.getDueDate().atTime(row.getDueTime()));
+    }
+
+    /** 待办提醒去重键：每条实际待办使用一个投递去重键。 */
+    private static String todoDedupKey(Long todoId, LocalDate date) {
+        return "TODO_DAILY:" + todoId + ":" + date;
+    }
+
+    @Override
+    @Scheduled(initialDelay = 15_000L, fixedDelay = 300_000L)
+    @Transactional(rollbackFor = Exception.class)
+    public void migrateLegacy() {
+        if (migrated.get()) {
+            return;
+        }
+        try {
+            int filled = todoMapper.fillMissingOneTimeTimes(
+                    LocalTime.parse(PregnancyConstants.DEFAULT_TODO_TIME));
+            if (filled > 0) {
+                log.info("孕期一次性待办补齐默认时刻：{} 条", filled);
+            }
+            List<Long> ids = todoMapper.selectLegacyRepeatingIds(MIGRATE_BATCH);
+            for (Long id : ids) {
+                try {
+                    migrateOne(id);
+                } catch (RuntimeException e) {
+                    // 单条异常不影响其余记录，重跑时按系列与期号唯一索引继续。
+                    log.warn("迁移孕期待办失败：todoId={}", id, e);
+                }
+            }
+            migrated.set(true);
+        } catch (RuntimeException e) {
+            log.warn("孕期旧待办迁移失败", e);
+        }
+    }
+
+    /**
+     * 单条旧周期待办：设为系列首条；已完成的历史条目按停机规则恢复下一期
+     *
+     * <p>由 {@link #migrateLegacy()} 在同一事务内调用；期号唯一索引保证重跑安全。</p>
+     *
+     * @param id 待办 ID
+     */
+    private void migrateOne(Long id) {
+        PregTodo todo = todoMapper.selectByIdForUpdate(id);
+        if (todo == null || todo.getSeriesId() != null) {
+            return;
+        }
+        todoMapper.bindSeries(id);
+        todo = todoMapper.selectAnyById(id);
+        if (todo == null || todo.getDueTime() == null || !Boolean.TRUE.equals(todo.getDone())) {
+            // 未完成的首条仍由到点扫描处理，不提前生成下一期。
+            return;
+        }
+        LocalDate baseDate = todo.getDueDate();
+        int interval = todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays();
+        LocalDate nextDate = baseDate.plusDays(interval);
+        LocalDateTime cutoff = PregnancyTimeUtils.now().toLocalDateTime()
+                .minusMinutes(PregnancyConfig.reminderLateMinutes());
+        LocalDateTime nextAt = nextDate.atTime(todo.getDueTime());
+        while (!nextAt.isAfter(cutoff)) {
+            nextDate = nextDate.plusDays(interval);
+            nextAt = nextDate.atTime(todo.getDueTime());
+        }
+        OffsetDateTime processedAt = todo.getDoneAt() == null ? PregnancyTimeUtils.now() : todo.getDoneAt();
+        todoMapper.markProcessed(todo.getId(), processedAt.toLocalDateTime(), todo.getVersion());
+        long skipped = ChronoUnit.DAYS.between(baseDate.plusDays(interval), nextDate) / interval;
+        int targetNo = 2 + (int) skipped;
+        if (todoMapper.selectBySeriesOccurrence(todo.getSeriesId(), targetNo) != null) {
+            return;
+        }
+        PregTodo next = new PregTodo();
+        next.setTitle(todo.getTitle());
+        next.setNote(todo.getNote());
+        next.setDueDate(nextDate);
+        next.setDueTime(todo.getDueTime());
+        next.setRepeatDaily(Boolean.TRUE);
+        next.setRepeatIntervalDays(interval);
+        next.setSeriesId(todo.getSeriesId());
+        next.setOccurrenceNo(targetNo);
+        todoMapper.insertOccurrence(next);
+        enqueueReminder(todoMapper.selectAnyById(next.getId()));
     }
 
     /**
@@ -184,6 +691,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
         vo.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
         vo.setRepeatIntervalDays(todo.getRepeatIntervalDays());
         vo.setRepeatDaily(todo.getRepeatDaily());
+        vo.setSeriesId(todo.getSeriesId() == null ? null : String.valueOf(todo.getSeriesId()));
+        vo.setOccurrenceNo(todo.getOccurrenceNo());
         vo.setNote(todo.getNote());
         vo.setDone(todo.getDone());
         vo.setDoneAt(PregnancyTimeUtils.formatOffset(todo.getDoneAt() == null ? null : todo.getDoneAt().toInstant()));

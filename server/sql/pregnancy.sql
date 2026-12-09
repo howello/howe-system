@@ -153,8 +153,12 @@ create table preg_todo (
   title      varchar(200)    not null                comment '标题',
   due_date   date            not null                comment '日期（允许未来）',
   due_time   time            default null            comment '可选时刻',
-  repeat_daily tinyint(1)    not null default 0      comment '是否从待办日期起启用周期提醒',
-  repeat_interval_days tinyint unsigned not null default 1 comment '企微提醒间隔天数',
+  repeat_daily tinyint(1)    not null default 0      comment '是否为周期性任务（旧版含义：从日期起周期提醒）',
+  repeat_interval_days tinyint unsigned not null default 1 comment '周期提醒间隔天数',
+  series_id  bigint unsigned default null            comment '周期系列ID（首条待办ID），一次性与产检待办为空',
+  occurrence_no int          default null            comment '系列内期号，从1开始',
+  processed_at datetime(3)   default null            comment '本条已处理到期或提前完成的时刻，空表示待续期',
+  series_stopped_at datetime(3) default null         comment '系列停止时刻，仅首条填写',
   checkup_id bigint unsigned default null            comment '默认产检待办来源',
   checkup_occurrence_date date default null           comment '默认待办原定日期',
   note       varchar(2000)   default null            comment '备注',
@@ -173,7 +177,9 @@ create table preg_todo (
   primary key (id),
   unique key uk_preg_todo_request (request_id),
   unique key uk_preg_todo_checkup_occurrence (checkup_id, checkup_occurrence_date),
-  key idx_preg_todo_day (due_date, done, id)
+  unique key uk_preg_todo_series_occurrence (series_id, occurrence_no),
+  key idx_preg_todo_day (due_date, done, id),
+  key idx_preg_todo_pending (processed_at, due_date, due_time)
 ) engine=innodb auto_increment=1 comment = '孕期-待办';
 
 -- ----------------------------

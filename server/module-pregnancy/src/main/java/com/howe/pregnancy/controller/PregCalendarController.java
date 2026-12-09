@@ -5,6 +5,7 @@ import com.howe.common.core.controller.BaseController;
 import com.howe.common.core.domain.AjaxResult;
 import com.howe.common.core.page.TableDataInfo;
 import com.howe.common.enums.BusinessType;
+import com.howe.pregnancy.domain.dto.TodoBatchCreateBody;
 import com.howe.pregnancy.domain.dto.TodoCreateBody;
 import com.howe.pregnancy.domain.dto.TodoUpdateBody;
 import com.howe.pregnancy.domain.vo.CalendarDayVO;
@@ -124,6 +125,19 @@ public class PregCalendarController extends BaseController {
     @PostMapping("/todos")
     public AjaxResult createTodo(@Valid @RequestBody TodoCreateBody body) {
         return success(todoService.create(body));
+    }
+
+    /**
+     * 批量新增待办
+     *
+     * @param body 请求
+     * @return 生成的首批待办
+     */
+    @Operation(summary = "批量新增待办", description = "每个时刻生成一条独立待办；周期任务每个时刻建立独立系列")
+    @Log(title = "孕期待办", businessType = BusinessType.INSERT)
+    @PostMapping("/todos/batch")
+    public AjaxResult createTodoBatch(@Valid @RequestBody TodoBatchCreateBody body) {
+        return success(todoService.createBatch(body));
     }
 
     /**

@@ -15,6 +15,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="done"      column="done"/>
         <result property="doneAt"    column="done_at"/>
         <result property="doneBy"    column="done_by"/>
+        <result property="seriesId"  column="series_id"/>
+        <result property="occurrenceNo" column="occurrence_no"/>
+        <result property="processedAt" column="processed_at"/>
+        <result property="seriesStoppedAt" column="series_stopped_at"/>
+        <result property="checkupId" column="checkup_id"/>
+        <result property="checkupOccurrenceDate" column="checkup_occurrence_date"/>
         <result property="requestId" column="request_id"/>
         <result property="requestHash" column="request_hash"/>
         <result property="version"   column="version"/>
@@ -28,6 +34,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <sql id="selectTodoColumns">
         t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.note, t.done, t.done_at, t.done_by,
+        t.series_id, t.occurrence_no, t.processed_at, t.series_stopped_at,
+        t.checkup_id, t.checkup_occurrence_date,
         t.request_id, t.request_hash, t.version,
         t.create_by, t.create_time, t.update_by, t.update_time, t.remark, t.del_flag
     </sql>
@@ -59,6 +67,26 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where t.id = #{id} and <include refid="visibleTodo"/>
     </select>
 
+    <select id="selectAnyById" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.id = #{id} and t.checkup_occurrence_date is null
+        for update
+    </select>
+
+    <select id="selectSeriesHeadForUpdate" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.id = #{id}
+        for update
+    </select>
+
     <select id="selectByRequest" resultMap="TodoResult">
         select <include refid="selectTodoColumns"/>
         from preg_todo t
@@ -69,13 +97,20 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insert" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done, request_id, request_hash, version,
-            create_by, create_time
+            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done,
+            series_id, occurrence_no, processed_at, series_stopped_at,
+            request_id, request_hash, version, create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, #{done}, #{requestId}, #{requestHash}, 1,
-            #{createBy}, now(3)
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, #{done},
+            #{seriesId}, #{occurrenceNo}, #{processedAt}, #{seriesStoppedAt},
+            #{requestId}, #{requestHash}, 1, #{createBy}, now(3)
         )
     </insert>
+
+    <update id="bindSeries">
+        update preg_todo set series_id = id, occurrence_no = coalesce(occurrence_no, 1)
+        where id = #{id} and series_id is null
+    </update>
 
     <select id="selectAppointmentTodoForUpdate" resultMap="TodoResult">
         select <include refid="selectTodoColumns"/>
@@ -125,6 +160,106 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id} and version = #{version} and del_flag = '0' and checkup_occurrence_date is null
     </update>
 
+    <update id="updatePendingOccurrence">
+        update preg_todo
+        set title = #{title},
+            note = #{note},
+            due_date = #{dueDate},
+            due_time = #{dueTime},
+            repeat_daily = #{repeatDaily},
+            repeat_interval_days = #{repeatIntervalDays},
+            version = version + 1,
+            update_by = #{updateBy},
+            update_time = now(3)
+        where id = #{id} and version = #{version} and del_flag = '0' and processed_at is null
+    </update>
+
+    <update id="updateOccurrence">
+        update preg_todo
+        set title = #{title},
+            note = #{note},
+            due_date = #{dueDate},
+            due_time = #{dueTime},
+            repeat_daily = #{repeatDaily},
+            repeat_interval_days = #{repeatIntervalDays},
+            version = version + 1,
+            update_by = #{updateBy},
+            update_time = now(3)
+        where id = #{id} and version = #{version} and del_flag = '0'
+    </update>
+
+    <update id="movePendingOccurrence">
+        update preg_todo
+        set due_date = #{dueDate},
+            occurrence_no = #{occurrenceNo},
+            version = version + 1,
+            update_time = now(3)
+        where id = #{id} and version = #{version} and del_flag = '0' and processed_at is null
+    </update>
+
+    <update id="markProcessed">
+        update preg_todo
+        set processed_at = #{processedAt},
+            version = version + 1,
+            update_time = now(3)
+        where id = #{id} and version = #{version} and processed_at is null
+    </update>
+
+    <insert id="insertOccurrence" parameterType="com.howe.pregnancy.domain.PregTodo"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into preg_todo (
+            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done,
+            series_id, occurrence_no, create_by, create_time
+        ) values (
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, 0,
+            #{seriesId}, #{occurrenceNo}, 'system', now(3)
+        )
+    </insert>
+
+    <select id="selectBySeriesOccurrence" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.series_id = #{seriesId} and t.occurrence_no = #{occurrenceNo}
+        limit 1
+    </select>
+
+    <select id="selectPendingIdBySeries" resultType="java.lang.Long">
+        select t.id
+        from preg_todo t
+        where t.series_id = #{seriesId} and t.processed_at is null and t.del_flag = '0'
+        order by t.occurrence_no desc, t.id desc
+        limit 1
+    </select>
+
+    <select id="selectSeriesFromForUpdate" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.series_id = #{seriesId} and t.occurrence_no &gt;= #{occurrenceNo}
+        order by t.occurrence_no asc, t.id asc
+        for update
+    </select>
+
+    <update id="stopSeries">
+        update preg_todo
+        set series_stopped_at = #{stoppedAt},
+            version = version + 1,
+            update_time = now(3)
+        where id = #{id} and version = #{expectedVersion}
+    </update>
+
+    <update id="hideUnprocessedFrom">
+        update preg_todo
+        set del_flag = '2', version = version + 1, update_time = now(3)
+        where series_id = #{seriesId} and occurrence_no &gt;= #{occurrenceNo}
+          and del_flag = '0' and processed_at is null and done = 0
+    </update>
+
+    <update id="bumpSeriesHeadVersion">
+        update preg_todo
+        set version = version + 1, update_time = now(3)
+        where id = #{id} and version = #{expectedVersion}
+    </update>
+
     <update id="logicalDelete">
         update preg_todo
         set del_flag    = '2',
@@ -149,5 +284,38 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
           and <include refid="visibleTodo"/>
         group by t.due_date
     </select>
+
+    <select id="selectDueTodoIds" resultType="java.lang.Long">
+        select t.id
+        from preg_todo t
+        where t.del_flag = '0'
+          and t.checkup_id is null
+          and t.checkup_occurrence_date is null
+          and t.done = 0
+          and t.processed_at is null
+          and t.due_time is not null
+          and timestamp(t.due_date, t.due_time) &lt;= #{now}
+        order by timestamp(t.due_date, t.due_time) asc, t.id asc
+        limit #{limit}
+    </select>
+
+    <select id="selectLegacyRepeatingIds" resultType="java.lang.Long">
+        select t.id
+        from preg_todo t
+        where t.del_flag = '0'
+          and t.checkup_id is null
+          and t.checkup_occurrence_date is null
+          and t.repeat_daily = 1
+          and t.series_id is null
+        order by t.id asc
+        limit #{limit}
+    </select>
+
+    <update id="fillMissingOneTimeTimes">
+        update preg_todo
+        set due_time = #{defaultTime}, version = version + 1, update_time = now(3)
+        where del_flag = '0' and checkup_id is null and checkup_occurrence_date is null
+          and repeat_daily = 0 and done = 0 and due_time is null
+    </update>
 
 </mapper>

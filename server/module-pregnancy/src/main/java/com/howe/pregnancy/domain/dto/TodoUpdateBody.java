@@ -27,14 +27,17 @@ public class TodoUpdateBody {
     @Schema(description = "日期")
     private String dueDate;
 
-    @Schema(description = "可选时刻（HH:mm）")
+    @Schema(description = "可选时刻（HH:mm）；周期编辑为空时保持本条目原时刻")
     private String dueTime;
 
-    @Schema(description = "是否每天重复提醒，为空时保持原值")
+    @Schema(description = "是否每天重复提醒，为空时保持原值；类型不可修改")
     private Boolean repeatDaily;
 
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
+
+    @Schema(description = "编辑时另加的时刻（HH:mm），每个时刻新建一条独立待办")
+    private java.util.List<String> extraDueTimes;
 
     @Schema(description = "备注")
     @Size(max = 2000, message = "备注长度不能超过2000")

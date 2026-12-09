@@ -30,6 +30,12 @@ public class TodoVO {
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
 
+    @Schema(description = "周期系列ID，一次性待办为空")
+    private String seriesId;
+
+    @Schema(description = "系列内期号，一次性待办为空")
+    private Integer occurrenceNo;
+
     @Schema(description = "备注")
     private String note;
 

@@ -36,11 +36,17 @@ public class PregTodo extends BaseEntity {
     @Schema(description = "可选时刻")
     private LocalTime dueTime;
 
-    @Schema(description = "是否每天重复提醒")
+    @Schema(description = "是否为周期性任务")
     private Boolean repeatDaily;
 
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
+
+    @Schema(description = "关联产检ID，仅产检预约待办填写")
+    private Long checkupId;
+
+    @Schema(description = "产检待办原定日期")
+    private LocalDate checkupOccurrenceDate;
 
     @Schema(description = "备注")
     private String note;
@@ -53,6 +59,22 @@ public class PregTodo extends BaseEntity {
 
     @Schema(description = "完成人账号ID")
     private Long doneBy;
+
+    /** 周期系列 ID：首条待办的 ID，后续各期沿用；一次性与产检待办为空。 */
+    @Schema(description = "周期系列ID")
+    private Long seriesId;
+
+    /** 系列内期号，从 1 开始；与 series_id 组成唯一索引。 */
+    @Schema(description = "系列内期号")
+    private Integer occurrenceNo;
+
+    /** 本条已处理到期的时刻；为空表示尚未续期，是系列中唯一待处理条目的识别标记。 */
+    @Schema(description = "本条处理时刻")
+    private OffsetDateTime processedAt;
+
+    /** 系列停止时刻，仅首条填写；列表隐藏后后台仍按主键读取。 */
+    @Schema(description = "系列停止时刻")
+    private OffsetDateTime seriesStoppedAt;
 
     @Schema(description = "客户端请求ID")
     private String requestId;

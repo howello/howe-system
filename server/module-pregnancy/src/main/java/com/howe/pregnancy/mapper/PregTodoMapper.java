@@ -4,12 +4,16 @@ import com.howe.pregnancy.domain.PregTodo;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 
 /**
  * 待办数据层
+ *
+ * <p>周期系列以首条待办的主键作为 {@code series_id}，后续各期各行一条。
+ * 后台按主键锁定系列首条时不套用列表可见条件，用户删除或隐藏记录后仍能停止系列。</p>
  *
  * @author howe
  */
@@ -27,12 +31,36 @@ public interface PregTodoMapper {
                               @Param("to") LocalDate to);
 
     /**
-     * 按主键查询
+     * 按主键查询（仅列表可见记录）
      *
      * @param id 待办 ID
      * @return 待办，不存在返回 null
      */
     PregTodo selectById(@Param("id") Long id);
+
+    /**
+     * 按主键查询（含隐藏记录）
+     *
+     * @param id 待办 ID
+     * @return 待办，不存在返回 null
+     */
+    PregTodo selectAnyById(@Param("id") Long id);
+
+    /**
+     * 按主键加锁（含隐藏记录）
+     *
+     * @param id 待办 ID
+     * @return 待办，不存在返回 null
+     */
+    PregTodo selectByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 锁定周期系列首条（含隐藏记录）
+     *
+     * @param id 首条待办 ID
+     * @return 首条待办，不存在返回 null
+     */
+    PregTodo selectSeriesHeadForUpdate(@Param("id") Long id);
 
     /**
      * 按请求 ID 查询（含软删）
@@ -49,6 +77,14 @@ public interface PregTodoMapper {
      * @return 影响行数
      */
     int insert(PregTodo todo);
+
+    /**
+     * 将周期首条的系列 ID 回填为自身主键
+     *
+     * @param id 首条待办 ID
+     * @return 影响行数
+     */
+    int bindSeries(@Param("id") Long id);
 
     /** 锁定预约待办，含隐藏及用户删除的记录。 */
     PregTodo selectAppointmentTodoForUpdate(@Param("checkupId") Long checkupId);
@@ -72,6 +108,137 @@ public interface PregTodoMapper {
      * @return 影响行数
      */
     int update(PregTodo todo);
+
+    /**
+     * 更新系列中尚未处理的后续条目
+     *
+     * @param id                  待办 ID
+     * @param title               标题
+     * @param note                备注
+     * @param dueDate             日期
+     * @param dueTime             时刻
+     * @param repeatDaily         是否周期
+     * @param repeatIntervalDays  间隔天数
+     * @param updateBy            操作人
+     * @return 影响行数
+     */
+    int updatePendingOccurrence(@Param("id") Long id, @Param("title") String title,
+                                @Param("note") String note, @Param("dueDate") LocalDate dueDate,
+                                @Param("dueTime") LocalTime dueTime, @Param("repeatDaily") Boolean repeatDaily,
+                                @Param("repeatIntervalDays") Integer repeatIntervalDays,
+                                @Param("version") Integer version,
+                                @Param("updateBy") String updateBy);
+
+    /**
+     * 更新指定条目的内容与规则（不限是否已处理，由调用方决定范围）
+     *
+     * @param id                  待办 ID
+     * @param title               标题
+     * @param note                备注
+     * @param dueDate             日期
+     * @param dueTime             时刻
+     * @param repeatDaily         是否周期
+     * @param repeatIntervalDays  间隔天数
+     * @param version             预期版本
+     * @param updateBy            操作人
+     * @return 影响行数
+     */
+    int updateOccurrence(@Param("id") Long id, @Param("title") String title,
+                         @Param("note") String note, @Param("dueDate") LocalDate dueDate,
+                         @Param("dueTime") LocalTime dueTime, @Param("repeatDaily") Boolean repeatDaily,
+                         @Param("repeatIntervalDays") Integer repeatIntervalDays,
+                         @Param("version") Integer version,
+                         @Param("updateBy") String updateBy);
+
+    /**
+     * 原地推进系列中尚未处理的条目到最新一期
+     *
+     * @param id           待办 ID
+     * @param dueDate      新日期
+     * @param occurrenceNo 新期号
+     * @param version      预期版本
+     * @return 影响行数
+     */
+    int movePendingOccurrence(@Param("id") Long id, @Param("dueDate") LocalDate dueDate,
+                              @Param("occurrenceNo") Integer occurrenceNo,
+                              @Param("version") Integer version);
+
+    /**
+     * 标记本条已处理到期
+     *
+     * @param id          待办 ID
+     * @param processedAt 处理时刻
+     * @param version     预期版本
+     * @return 影响行数
+     */
+    int markProcessed(@Param("id") Long id, @Param("processedAt") LocalDateTime processedAt,
+                      @Param("version") Integer version);
+
+    /**
+     * 为系列插入下一期
+     *
+     * @param todo 待办（含系列、标题、备注、日期、时刻与规则）
+     * @return 影响行数
+     */
+    int insertOccurrence(PregTodo todo);
+
+    /**
+     * 查询系列内指定期号
+     *
+     * @param seriesId     系列 ID
+     * @param occurrenceNo 期号
+     * @return 待办，不存在返回 null
+     */
+    PregTodo selectBySeriesOccurrence(@Param("seriesId") Long seriesId,
+                                      @Param("occurrenceNo") Integer occurrenceNo);
+
+    /**
+     * 查询系列中尚未处理的那一条
+     *
+     * @param seriesId 系列 ID
+     * @return 待办 ID，不存在返回 null
+     */
+    Long selectPendingIdBySeries(@Param("seriesId") Long seriesId);
+
+    /**
+     * 按期号顺序锁定系列从指定期号起的所有条目（含隐藏记录）
+     *
+     * @param seriesId     系列 ID
+     * @param occurrenceNo 起始期号
+     * @return 待办列表
+     */
+    List<PregTodo> selectSeriesFromForUpdate(@Param("seriesId") Long seriesId,
+                                             @Param("occurrenceNo") Integer occurrenceNo);
+
+    /**
+     * 停止系列并递增首条版本
+     *
+     * @param id             首条待办 ID
+     * @param stoppedAt      停止时刻
+     * @param expectedVersion 预期首条版本
+     * @return 影响行数
+     */
+    int stopSeries(@Param("id") Long id, @Param("stoppedAt") LocalDateTime stoppedAt,
+                   @Param("expectedVersion") Integer expectedVersion);
+
+    /**
+     * 隐藏系列中从指定期号起尚未提醒且未完成的条目
+     *
+     * @param seriesId     系列 ID
+     * @param occurrenceNo 起始期号
+     * @return 影响行数
+     */
+    int hideUnprocessedFrom(@Param("seriesId") Long seriesId,
+                            @Param("occurrenceNo") Integer occurrenceNo);
+
+    /**
+     * 递增首条版本（编辑系列内容但首条自身不改时使用）
+     *
+     * @param id              首条待办 ID
+     * @param expectedVersion 预期版本
+     * @return 影响行数
+     */
+    int bumpSeriesHeadVersion(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion);
 
     /**
      * 逻辑删除
@@ -100,4 +267,30 @@ public interface PregTodoMapper {
      * @return 每行含 dueDate 与 total
      */
     List<Map<String, Object>> countByDay(@Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * 查询已到点且尚未处理的普通待办（不含产检关联）
+     *
+     * @param now   当前时刻
+     * @param limit 数量
+     * @return 待办 ID 列表
+     */
+    List<Long> selectDueTodoIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    /**
+     * 查询尚未建立系列的旧周期待办
+     *
+     * @param limit 数量
+     * @return 待办 ID 列表
+     */
+    List<Long> selectLegacyRepeatingIds(@Param("limit") int limit);
+
+    /**
+     * 为缺少时刻的普通一次性待办补默认时刻
+     *
+     * @param defaultTime 默认时刻
+     * @return 影响行数
+     */
+    int fillMissingOneTimeTimes(@Param("defaultTime") LocalTime defaultTime);
+
 }

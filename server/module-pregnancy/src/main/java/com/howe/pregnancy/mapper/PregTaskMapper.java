@@ -26,9 +26,14 @@ public interface PregTaskMapper {
      */
     List<Long> selectDueIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
-    /** 为指定业务日的已到时待办生成提醒，每个待办每天最多一条任务。 */
-    int enqueueDailyTodoReminders(@Param("date") LocalDate date, @Param("from") LocalTime from,
-                                  @Param("to") LocalTime to, @Param("maxAttempts") int maxAttempts);
+    /**
+     * 查询某业务资源尚未发送的提醒任务
+     *
+     * @param kind       任务类型
+     * @param businessId 业务 ID
+     * @return 任务，不存在返回 null
+     */
+    PregTask selectPendingByBusiness(@Param("kind") String kind, @Param("businessId") Long businessId);
 
     /** 原子写入按规则与业务日去重的周期提醒。 */
     int enqueueRuleReminder(@Param("dedupKey") String dedupKey, @Param("payload") String payload,
