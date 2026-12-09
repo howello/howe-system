@@ -74,6 +74,9 @@ public class PregTaskServiceImpl implements IPregTaskService {
     private static final List<PregnancyReminderRule> PERIODIC_RULES = List.of(
             PregnancyReminderRule.FOLIC_ACID, PregnancyReminderRule.DAILY_GROWTH, PregnancyReminderRule.WEEKLY_GROWTH);
 
+    /** 宝宝全部推送统一 @ 所有人 */
+    private static final List<String> MENTION_ALL = List.of("@all");
+
     private final PregTaskMapper taskMapper;
 
     private final PregBagMapper bagMapper;
@@ -747,7 +750,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
         stage.put("stage", "SEND");
         touchStage(task, leaseToken, stage);
 
-        var response = weComClient().sendText(webhookKey, content);
+        var response = weComClient().sendText(webhookKey, content, MENTION_ALL, null);
         if (response != null && response.isSuccess()) {
             JSONObject done = parseObject(task.getStageJson());
             done.put("stage", "SENT");
@@ -793,7 +796,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
 
         var client = weComClient();
         for (int index = sent; index < messages.size(); index++) {
-            var response = client.sendText(webhookKey, messages.get(index));
+            var response = client.sendText(webhookKey, messages.get(index), MENTION_ALL, null);
             if (response != null && response.isSuccess()) {
                 stage.put("sent", index + 1);
                 touchStage(task, leaseToken, stage);
