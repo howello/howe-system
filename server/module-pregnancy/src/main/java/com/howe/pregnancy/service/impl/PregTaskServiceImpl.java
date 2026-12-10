@@ -30,6 +30,7 @@ import com.howe.pregnancy.util.PregnancyReminderRule;
 import com.howe.pregnancy.util.PregnancyTimeUtils;
 import com.howe.pregnancy.util.PregnancySeedProvider;
 import com.howe.pregnancy.util.RequestHashUtils;
+import com.howe.pregnancy.util.TodoReminderText;
 import com.howe.pregnancy.util.WeeklyReminderText;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -41,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -602,52 +604,57 @@ public class PregTaskServiceImpl implements IPregTaskService {
     /**
      * 组装待办推送文案
      *
-     * <p>语气放轻：先问候、再讲清楚「什么时候做什么」，最后一句温和收尾；
-     * 周期任务额外说明节奏与下一次的日期，避免重复提醒带来的压力感。</p>
+     * <p>语气放轻：先问候、再讲清楚「什么时候做什么」，最后一句温和收尾。
+     * 周期任务按同一次设置的提醒组统计频率（如早晚两条算「一天两次」），
+     * 下一次提醒取组内接下来最早的一条，而不是固定跳到隔天同一时刻。</p>
      *
      * @param todo 待办
      * @return 推送文本
      */
     private String buildTodoReminderText(PregTodo todo) {
-        String time = todo.getDueTime().toString().substring(0, 5);
-        String date = PregnancyTimeUtils.formatDate(todo.getDueDate());
         boolean repeat = Boolean.TRUE.equals(todo.getRepeatDaily());
         int interval = todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays();
-        String greeting = greetingOf(time);
-        StringBuilder content = new StringBuilder("【宝宝 · ")
-                .append(greeting).append("】\n\n")
-                .append("该「").append(todo.getTitle()).append("」啦～\n")
-                .append("今天的安排：").append(date).append(" ").append(time);
-        if (repeat) {
-            content.append("\n节奏：每 ").append(interval).append(" 天一次")
-                    .append("，下一次是 ").append(PregnancyTimeUtils.formatDate(todo.getDueDate().plusDays(interval)));
-        } else {
-            content.append("\n这件事只提醒这一次");
-        }
-        if (todo.getNote() != null && !todo.getNote().isBlank()) {
-            content.append("\n小提示：").append(todo.getNote().trim());
-        }
-        content.append("\n\n").append(repeat
-                        ? "慢慢来，按自己的节奏就好。愿你今天也被好好照顾 🌿"
-                        : "忙完记得回来勾掉它，今天也辛苦啦 🌿")
-                .append("\n打开「宝宝」就能看到这条待办。");
-        return content.toString();
+        List<LocalTime> groupTimes = reminderGroupTimes(todo);
+        PregTodo next = nextGroupReminder(todo);
+        log.info("孕期待办推送：todoId={}, 组内时刻={}, 下一次={}", todo.getId(), groupTimes,
+                next == null ? "按间隔推算" : next.getDueDate() + " " + next.getDueTime());
+        return TodoReminderText.build(todo.getTitle(), todo.getDueDate(), todo.getDueTime(), repeat, interval,
+                todo.getNote(), groupTimes,
+                next == null ? null : next.getDueDate(), next == null ? null : next.getDueTime(),
+                PregnancyTimeUtils.businessToday());
     }
 
-    /** 按提醒时刻选择温和的问候语。 */
-    private String greetingOf(String time) {
-        int hour;
-        try {
-            hour = Integer.parseInt(time.substring(0, 2));
-        } catch (RuntimeException e) {
-            return "待办提醒";
+    /**
+     * 读取当前待办所属提醒组的有效时刻
+     *
+     * <p>没有组标识的旧数据按单时刻处理，保证升级前的待办文案不变。</p>
+     *
+     * @param todo 待办
+     * @return 去重后的时刻列表
+     */
+    private List<LocalTime> reminderGroupTimes(PregTodo todo) {
+        if (todo.getReminderGroupId() == null) {
+            return todo.getDueTime() == null ? List.of() : List.of(todo.getDueTime());
         }
-        if (hour < 6) return "夜深了，轻轻提醒一下";
-        if (hour < 11) return "早安，今天的第一件小事";
-        if (hour < 14) return "午间小提醒";
-        if (hour < 18) return "下午好，别忘了这件事";
-        if (hour < 22) return "晚上好，慢慢来";
-        return "睡前再看一眼";
+        List<LocalTime> times = todoMapper.selectReminderGroupTimes(todo.getReminderGroupId());
+        return times.isEmpty() && todo.getDueTime() != null ? List.of(todo.getDueTime()) : times;
+    }
+
+    /**
+     * 查询提醒组内当前时刻之后最早的一条待提醒记录
+     *
+     * <p>按发送时刻而非本条计划时刻查找，补发窗口内才勾选完成的晚间待办会被自然跳过。</p>
+     *
+     * @param todo 当前待办
+     * @return 下一条待提醒记录，没有返回 null
+     */
+    private PregTodo nextGroupReminder(PregTodo todo) {
+        if (todo.getReminderGroupId() == null) {
+            return null;
+        }
+        OffsetDateTime now = PregnancyTimeUtils.now();
+        return todoMapper.selectNextGroupReminder(todo.getReminderGroupId(),
+                now.toLocalDate(), now.toLocalTime());
     }
 
     /** 根据发送时最新的规则、孕期配置及素材生成通知。 */

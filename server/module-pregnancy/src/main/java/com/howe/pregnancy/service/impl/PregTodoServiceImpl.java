@@ -179,6 +179,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
             }
             ids.add(todo.getId());
         }
+        // 同一次保存的多个时刻共享提醒组 ID，推送文案据此合并「一天几次」与「下次提醒」。
+        todoMapper.bindReminderGroup(ids.get(0), ids);
         return ids;
     }
 
@@ -288,7 +290,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
             if (todoMapper.update(current) == 0) {
                 throw PregnancyException.versionConflict();
             }
-            createExtra(title, note, dueDate, dueTime, false, interval, extraTimes);
+            createExtra(title, note, dueDate, dueTime, false, interval, extraTimes,
+                    ensureReminderGroup(current));
             return toVO(todoMapper.selectAnyById(id));
         }
 
@@ -329,7 +332,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
                 && todoMapper.bumpSeriesHeadVersion(head.getId(), head.getVersion()) == 0) {
             throw PregnancyException.versionConflict();
         }
-        createExtra(title, note, dueDate, dueTime, true, interval, extraTimes);
+        createExtra(title, note, dueDate, dueTime, true, interval, extraTimes,
+                ensureReminderGroup(current));
         return toVO(todoMapper.selectAnyById(id));
     }
 
@@ -346,7 +350,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
 
     /** 编辑时另加的时刻各自建立独立待办，周期任务同样只生成开始日期首条。 */
     private void createExtra(String title, String note, LocalDate dueDate, LocalTime sourceTime,
-                             boolean repeat, int interval, List<LocalTime> extraTimes) {
+                             boolean repeat, int interval, List<LocalTime> extraTimes, Long reminderGroupId) {
         if (extraTimes == null || extraTimes.isEmpty()) {
             return;
         }
@@ -360,6 +364,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
             extra.setDueTime(time);
             extra.setRepeatDaily(repeat);
             extra.setRepeatIntervalDays(interval);
+            // 新增时刻与当前条目属于同一次设置，共享提醒组。
+            extra.setReminderGroupId(reminderGroupId);
             extra.setNote(note);
             extra.setDone(Boolean.FALSE);
             extra.setCreateBy(SecurityUtils.getUsername());
@@ -371,6 +377,31 @@ public class PregTodoServiceImpl implements IPregTodoService {
                 todoMapper.bindSeries(extra.getId());
             }
         }
+    }
+
+    /**
+     * 确保待办拥有提醒组 ID
+     *
+     * <p>新建时组 ID 就是同批首条待办主键；升级前的旧待办首次编辑时，
+     * 周期任务按系列首条补齐，一次性任务以自身成组。</p>
+     *
+     * @param current 当前待办
+     * @return 提醒组 ID
+     */
+    private Long ensureReminderGroup(PregTodo current) {
+        if (current.getReminderGroupId() != null) {
+            return current.getReminderGroupId();
+        }
+        if (current.getSeriesId() != null) {
+            // 优先沿用系列首条已有的组，保证同一批创建的多个时刻仍算一组。
+            PregTodo head = todoMapper.selectAnyById(current.getSeriesId());
+            Long groupId = head != null && head.getReminderGroupId() != null
+                    ? head.getReminderGroupId() : current.getSeriesId();
+            todoMapper.bindSeriesReminderGroup(current.getSeriesId(), groupId);
+            return groupId;
+        }
+        todoMapper.bindReminderGroup(current.getId(), List.of(current.getId()));
+        return current.getId();
     }
 
     /** 只切换完成状态；周期提前完成时立即生成下一期。 */
@@ -516,6 +547,13 @@ public class PregTodoServiceImpl implements IPregTodoService {
             skipped = ChronoUnit.DAYS.between(baseDate.plusDays(interval), nextDate) / interval;
         }
         int targetNo = currentNo + 1 + (int) skipped;
+        // 下一期沿用本时刻的提醒组，早晚提醒仍能相互看到对方的计划；
+        // 升级前未分组的旧系列先按系列首条补齐，后续各期一并带上组 ID。
+        Long groupId = current.getReminderGroupId();
+        if (groupId == null) {
+            groupId = head.getId();
+            todoMapper.bindSeriesReminderGroup(head.getId(), groupId);
+        }
         // 系列中最多只有一条尚未处理的记录；若仍存在则原地推进到最新一期。
         Long pendingId = todoMapper.selectPendingIdBySeries(head.getId());
         if (pendingId != null && !Objects.equals(pendingId, current.getId())) {
@@ -534,6 +572,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         next.setDueTime(time);
         next.setRepeatDaily(Boolean.TRUE);
         next.setRepeatIntervalDays(interval);
+        next.setReminderGroupId(groupId);
         next.setSeriesId(head.getId());
         next.setOccurrenceNo(targetNo);
         todoMapper.insertOccurrence(next);
@@ -614,6 +653,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
             if (filled > 0) {
                 log.info("孕期一次性待办补齐默认时刻：{} 条", filled);
             }
+            backfillReminderGroups();
             List<Long> ids = todoMapper.selectLegacyRepeatingIds(MIGRATE_BATCH);
             for (Long id : ids) {
                 try {
@@ -626,6 +666,21 @@ public class PregTodoServiceImpl implements IPregTodoService {
             migrated.set(true);
         } catch (RuntimeException e) {
             log.warn("孕期旧待办迁移失败", e);
+        }
+    }
+
+    /**
+     * 回填升级前待办的提醒组
+     *
+     * <p>同一批保存的多个时刻共享请求摘要且创建于同一秒，按此归组；
+     * 周期系列对齐到首条，剩余条目各自成组。SQL 均只处理空值，重跑安全。</p>
+     */
+    private void backfillReminderGroups() {
+        int grouped = todoMapper.backfillReminderGroupsByHash();
+        int aligned = todoMapper.alignSeriesReminderGroup();
+        int single = todoMapper.fillUngroupedReminderGroup();
+        if (grouped > 0 || aligned > 0 || single > 0) {
+            log.info("孕期待办提醒组回填：按批 {} 条、系列对齐 {} 条、单独成组 {} 条", grouped, aligned, single);
         }
     }
 
@@ -671,6 +726,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         next.setDueTime(todo.getDueTime());
         next.setRepeatDaily(Boolean.TRUE);
         next.setRepeatIntervalDays(interval);
+        next.setReminderGroupId(todo.getReminderGroupId());
         next.setSeriesId(todo.getSeriesId());
         next.setOccurrenceNo(targetNo);
         todoMapper.insertOccurrence(next);

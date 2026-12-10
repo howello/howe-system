@@ -10,6 +10,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="dueDate"   column="due_date"/>
         <result property="dueTime"   column="due_time"/>
         <result property="repeatIntervalDays" column="repeat_interval_days"/>
+        <result property="reminderGroupId" column="reminder_group_id"/>
         <result property="repeatDaily" column="repeat_daily"/>
         <result property="note"      column="note"/>
         <result property="done"      column="done"/>
@@ -33,7 +34,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectTodoColumns">
-        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.note, t.done, t.done_at, t.done_by,
+        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.reminder_group_id,
+        t.note, t.done, t.done_at, t.done_by,
         t.series_id, t.occurrence_no, t.processed_at, t.series_stopped_at,
         t.checkup_id, t.checkup_occurrence_date,
         t.request_id, t.request_hash, t.version,
@@ -97,15 +99,102 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insert" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done,
+            title, due_date, due_time, repeat_daily, repeat_interval_days, reminder_group_id, note, done,
             series_id, occurrence_no, processed_at, series_stopped_at,
             request_id, request_hash, version, create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, #{done},
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{reminderGroupId},
+            #{note}, #{done},
             #{seriesId}, #{occurrenceNo}, #{processedAt}, #{seriesStoppedAt},
             #{requestId}, #{requestHash}, 1, #{createBy}, now(3)
         )
     </insert>
+
+    <!-- 提醒组只影响推送文案，不属于用户可见内容，绑定时不递增版本，避免打断前端乐观锁。 -->
+    <update id="bindReminderGroup">
+        update preg_todo
+        set reminder_group_id = #{groupId}
+        where id in
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
+
+    <update id="bindSeriesReminderGroup">
+        update preg_todo
+        set reminder_group_id = #{groupId}
+        where series_id = #{seriesId} and reminder_group_id is null
+    </update>
+
+    <update id="backfillReminderGroupsByHash">
+        update preg_todo t
+        join (
+            select min(id) as group_id, request_hash, date_format(create_time, '%Y-%m-%d %H:%i:%s') as created_second
+            from preg_todo
+            where reminder_group_id is null and request_hash is not null and del_flag = '0'
+            group by request_hash, date_format(create_time, '%Y-%m-%d %H:%i:%s')
+        ) g on g.request_hash = t.request_hash
+           and g.created_second = date_format(t.create_time, '%Y-%m-%d %H:%i:%s')
+        set t.reminder_group_id = g.group_id
+        where t.reminder_group_id is null and t.del_flag = '0'
+    </update>
+
+    <update id="alignSeriesReminderGroup">
+        update preg_todo t
+        join preg_todo h on h.id = t.series_id
+        set t.reminder_group_id = h.reminder_group_id
+        where t.series_id is not null
+          and t.reminder_group_id is null
+          and h.reminder_group_id is not null
+    </update>
+
+    <update id="fillUngroupedReminderGroup">
+        update preg_todo t
+        left join preg_todo h on h.id = t.series_id
+        set t.reminder_group_id = coalesce(h.reminder_group_id, t.series_id, t.id)
+        where t.reminder_group_id is null
+    </update>
+
+    <!-- 只统计仍活跃的时刻：该时刻的系列里还有一条未处理、未完成的记录。
+         删除某个时刻的整个系列后，其历史记录不再计入，频率随之减少。 -->
+    <select id="selectReminderGroupTimes" resultType="java.time.LocalTime">
+        select distinct t.due_time
+        from preg_todo t
+        where t.reminder_group_id = #{groupId}
+          and t.due_time is not null
+          and t.del_flag = '0'
+          and t.checkup_id is null
+          and t.checkup_occurrence_date is null
+          and t.series_id is not null
+          and exists (
+              select 1 from preg_todo p
+              where p.series_id = t.series_id
+                and p.del_flag = '0'
+                and p.processed_at is null
+                and p.done = 0
+          )
+        order by t.due_time
+    </select>
+
+    <select id="selectNextGroupReminder" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.reminder_group_id = #{groupId}
+          and t.del_flag = '0'
+          and t.done = 0
+          and t.processed_at is null
+          and t.due_time is not null
+          and (t.due_date &gt; #{afterDate}
+            or (t.due_date = #{afterDate} and t.due_time &gt; #{afterTime}))
+          and t.checkup_id is null
+          and t.checkup_occurrence_date is null
+          and not exists (
+              select 1 from preg_todo h
+              where h.id = t.series_id and h.series_stopped_at is not null
+          )
+        order by t.due_date asc, t.due_time asc, t.id asc
+        limit 1
+    </select>
 
     <update id="bindSeries">
         update preg_todo set series_id = id, occurrence_no = coalesce(occurrence_no, 1)
@@ -208,11 +297,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insertOccurrence" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, repeat_interval_days, note, done,
+            title, due_date, due_time, repeat_daily, repeat_interval_days, reminder_group_id, note, done,
             series_id, occurrence_no, create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{note}, 0,
-            #{seriesId}, #{occurrenceNo}, 'system', now(3)
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{reminderGroupId},
+            #{note}, 0, #{seriesId}, #{occurrenceNo}, 'system', now(3)
         )
     </insert>
 

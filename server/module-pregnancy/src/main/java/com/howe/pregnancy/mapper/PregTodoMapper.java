@@ -278,6 +278,71 @@ public interface PregTodoMapper {
     List<Long> selectDueTodoIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
     /**
+     * 查询提醒组内仍有效的时刻（去重）
+     *
+     * <p>删除单个时刻的整个系列后，该系列的所有条目都不再计入，
+     * 提醒文案里的「一天几次」随之减少。</p>
+     *
+     * @param groupId 提醒组 ID
+     * @return 去重后的时刻列表
+     */
+    List<LocalTime> selectReminderGroupTimes(@Param("groupId") Long groupId);
+
+    /**
+     * 查询提醒组内当前时刻之后最早的一条待提醒记录
+     *
+     * @param groupId   提醒组 ID
+     * @param afterDate 当前业务日期
+     * @param afterTime 当前业务时刻
+     * @return 下一条待提醒记录，没有返回 null
+     */
+    PregTodo selectNextGroupReminder(@Param("groupId") Long groupId,
+                                     @Param("afterDate") LocalDate afterDate,
+                                     @Param("afterTime") LocalTime afterTime);
+
+    /**
+     * 为同一次创建的多条待办绑定提醒组
+     *
+     * @param groupId 提醒组 ID（组内首条待办 ID）
+     * @param ids     待办 ID 列表
+     * @return 影响行数
+     */
+    int bindReminderGroup(@Param("groupId") Long groupId, @Param("ids") List<Long> ids);
+
+    /**
+     * 为周期系列中尚未绑定提醒组的条目补齐组 ID
+     *
+     * @param seriesId 系列 ID
+     * @param groupId  提醒组 ID
+     * @return 影响行数
+     */
+    int bindSeriesReminderGroup(@Param("seriesId") Long seriesId, @Param("groupId") Long groupId);
+
+    /**
+     * 按请求摘要回填旧批量待办的提醒组
+     *
+     * <p>同一次保存的多个时刻写入相同的请求摘要，取同摘要中最小的待办 ID 作为组 ID，
+     * 使升级前创建的早晚提醒也能合并统计。</p>
+     *
+     * @return 影响行数
+     */
+    int backfillReminderGroupsByHash();
+
+    /**
+     * 把周期系列各期的提醒组对齐到系列首条
+     *
+     * @return 影响行数
+     */
+    int alignSeriesReminderGroup();
+
+    /**
+     * 剩余未分组的待办各自成组
+     *
+     * @return 影响行数
+     */
+    int fillUngroupedReminderGroup();
+
+    /**
      * 查询尚未建立系列的旧周期待办
      *
      * @param limit 数量
