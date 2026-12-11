@@ -561,12 +561,13 @@ public class PregTaskServiceImpl implements IPregTaskService {
     /**
      * 发送前重新读取待办
      *
-     * <p>待办已完成、已删除或系列已停止时不再发送；周期待办在发送前读取首条停用标记。
-     * 计划日期以本条实际待办为准，不再按 repeat_daily 重扫同一条记录。</p>
+     * <p>用户主动完成后不再发送；到点自动完成（{@code done_by} 为空）仍要发送，
+     * 否则会出现「自动完成但从未提醒」。已删除或系列已停止时同样跳过，
+     * 周期待办在发送前读取首条停用标记。</p>
      */
     private void runTodoReminder(PregTask task, String leaseToken) {
         PregTodo todo = todoMapper.selectAnyById(task.getBusinessId());
-        if (todo == null || !"0".equals(todo.getDelFlag()) || Boolean.TRUE.equals(todo.getDone())
+        if (todo == null || !"0".equals(todo.getDelFlag()) || userCompleted(todo)
                 || todo.getDueTime() == null || todo.getDueDate() == null) {
             finishSkipped(task, leaseToken, "TODO_REMINDER_INACTIVE");
             return;
@@ -598,6 +599,19 @@ public class PregTaskServiceImpl implements IPregTaskService {
         }
         String content = buildTodoReminderText(todo);
         sendReminder(task, leaseToken, content, now);
+    }
+
+    /**
+     * 是否由用户主动勾选完成
+     *
+     * <p>到点自动完成只写 {@code done} / {@code done_at}，{@code done_by} 保持为空；
+     * 用户手动勾选会写入操作人。据此区分两种完成来源，避免自动完成吞掉提醒。</p>
+     *
+     * @param todo 待办
+     * @return 用户主动完成返回 true
+     */
+    private boolean userCompleted(PregTodo todo) {
+        return Boolean.TRUE.equals(todo.getDone()) && todo.getDoneBy() != null;
     }
 
     /**

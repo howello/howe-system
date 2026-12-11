@@ -627,9 +627,17 @@ public class PregTodoServiceImpl implements IPregTodoService {
         enqueueReminder(todoMapper.selectAnyById(next.getId()));
     }
 
-    /** 为待办登记企微提醒；企微开关与发送结果都不阻塞下一期。 */
+    /**
+     * 为待办登记企微提醒
+     *
+     * <p>企微开关与发送结果都不阻塞下一期。只有用户主动完成的待办不再入队；
+     * 到点自动完成（{@code done_by} 为空）仍需登记本次提醒。</p>
+     *
+     * @param todo 待办
+     */
     private void enqueueReminder(PregTodo todo) {
-        if (todo == null || !"0".equals(todo.getDelFlag()) || Boolean.TRUE.equals(todo.getDone())
+        if (todo == null || !"0".equals(todo.getDelFlag())
+                || (Boolean.TRUE.equals(todo.getDone()) && todo.getDoneBy() != null)
                 || todo.getDueDate() == null || todo.getDueTime() == null) {
             return;
         }
