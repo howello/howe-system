@@ -74,7 +74,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
     private static final long[] BACKOFF_SECONDS = {60L, 300L};
 
     private static final List<PregnancyReminderRule> PERIODIC_RULES = List.of(
-            PregnancyReminderRule.FOLIC_ACID, PregnancyReminderRule.DAILY_GROWTH, PregnancyReminderRule.WEEKLY_GROWTH);
+            PregnancyReminderRule.DAILY_GROWTH, PregnancyReminderRule.WEEKLY_GROWTH);
 
     /** 宝宝全部推送统一 @ 所有人 */
     private static final List<String> MENTION_ALL = List.of("@all");
@@ -331,7 +331,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
 
     /** 每日变化截至预产期，周变化按末次月经对齐到有资料的孕周。 */
     private boolean appliesOn(PregnancyReminderRule rule, LocalDate dueDate, LocalDate date) {
-        if (rule == PregnancyReminderRule.FOLIC_ACID) return true;
         Integer day = GestationUtils.gestationalDay(dueDate, date);
         if (day == null || day < 0) return false;
         return rule == PregnancyReminderRule.DAILY_GROWTH ? day <= PregnancyConstants.GESTATION_DAYS_AT_DUE
@@ -670,10 +669,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
         }
         OffsetDateTime now = PregnancyTimeUtils.now();
         if (!isReminderDue(task, leaseToken, date.atTime(setting.time()), now.toLocalDateTime())) return;
-        if (rule == PregnancyReminderRule.FOLIC_ACID) {
-            sendReminder(task, leaseToken, "【宝宝 · 待办提醒】\n吃叶酸", now);
-            return;
-        }
         if (rule == PregnancyReminderRule.WEEKLY_GROWTH) {
             List<String> messages = weeklyReminderMessages(dueDate, date);
             if (messages.isEmpty()) {

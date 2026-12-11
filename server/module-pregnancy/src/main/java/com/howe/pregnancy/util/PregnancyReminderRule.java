@@ -33,8 +33,6 @@ public enum PregnancyReminderRule {
     DAILY_RECORD("每日记录提醒", false, "21:00", 0, null),
     /** 待产包周提醒 */
     BAG_WEEKLY("待产包周提醒", false, "10:00", 0, 0),
-    /** 每日吃叶酸提醒 */
-    FOLIC_ACID("每日吃叶酸提醒", true, "20:00", null, null),
     /** 每日变化推送 */
     DAILY_GROWTH("每日变化推送", true, "09:00", null, null),
     /** 孕周变化推送 */

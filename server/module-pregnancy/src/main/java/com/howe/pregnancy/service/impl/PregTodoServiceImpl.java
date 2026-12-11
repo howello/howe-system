@@ -428,7 +428,8 @@ public class PregTodoServiceImpl implements IPregTodoService {
             if (head != null && current.getProcessedAt() == null) {
                 PregTodo locked = todoMapper.selectByIdForUpdate(current.getId());
                 if (locked != null && locked.getProcessedAt() == null) {
-                    advanceSeries(head, locked);
+                    // 用户已提前勾选完成，续期时不再改写完成状态。
+                    advanceSeries(head, locked, false);
                 }
             }
         }
@@ -518,6 +519,12 @@ public class PregTodoServiceImpl implements IPregTodoService {
         todoMapper.hideUnprocessedFrom(head.getId(), fromNo);
     }
 
+    /**
+     * 到点处理一条普通待办
+     *
+     * <p>非产检待办到点后自动置为完成，企微开关与发送结果都不影响这一状态；
+     * 周期待办同时按间隔生成下一期。产检关联条目不进入这条链路。</p>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void processDue(Long id) {
@@ -531,7 +538,9 @@ public class PregTodoServiceImpl implements IPregTodoService {
                 return;
             }
             enqueueReminder(todo);
-            todoMapper.markProcessed(todo.getId(), PregnancyTimeUtils.now().toLocalDateTime(), todo.getVersion());
+            // 一次性待办到点后自动完成：只登记已处理并写入完成状态，不续期。
+            todoMapper.markProcessedAndDone(todo.getId(), PregnancyTimeUtils.now().toLocalDateTime(),
+                    todo.getVersion());
             return;
         }
         PregTodo head = todoMapper.selectSeriesHeadForUpdate(todo.getSeriesId());
@@ -543,18 +552,27 @@ public class PregTodoServiceImpl implements IPregTodoService {
             return;
         }
         enqueueReminder(locked);
-        advanceSeries(head, locked);
+        // 到点提醒：本期自动置为完成，同时生成下一期。
+        advanceSeries(head, locked, true);
     }
 
     /**
      * 周期续期
      *
      * <p>标记本期已处理后，按当前计划日期加间隔生成下一期；停机错过多期时
-     * 直接接到原日程最新一期。到点时原本就登记本次提醒；提前完成时只续期。</p>
+     * 直接接到原日程最新一期。到点时原本就登记本次提醒，并在 {@code completeOnDue}
+     * 为 true 时把本期一并置为完成；提前完成时完成状态已由用户勾选写入，不再覆盖。</p>
+     *
+     * @param head           系列首条
+     * @param current        本期
+     * @param completeOnDue  到点自动完成时为 true，提前完成时为 false
      */
-    private void advanceSeries(PregTodo head, PregTodo current) {
+    private void advanceSeries(PregTodo head, PregTodo current, boolean completeOnDue) {
         LocalDateTime processed = PregnancyTimeUtils.now().toLocalDateTime();
-        if (todoMapper.markProcessed(current.getId(), processed, current.getVersion()) == 0) {
+        int updated = completeOnDue
+                ? todoMapper.markProcessedAndDone(current.getId(), processed, current.getVersion())
+                : todoMapper.markProcessed(current.getId(), processed, current.getVersion());
+        if (updated == 0) {
             return;
         }
         int interval = current.getRepeatIntervalDays() == null ? 1 : current.getRepeatIntervalDays();

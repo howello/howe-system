@@ -293,9 +293,21 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id} and version = #{version} and del_flag = '0' and processed_at is null
     </update>
 
+    <!-- 只登记本期已处理（提前完成时调用：完成状态由用户勾选写入）。 -->
     <update id="markProcessed">
         update preg_todo
         set processed_at = #{processedAt},
+            version = version + 1,
+            update_time = now(3)
+        where id = #{id} and version = #{version} and processed_at is null
+    </update>
+
+    <!-- 到点提醒后登记已处理并自动置为完成；用户仍可手动取消勾选。 -->
+    <update id="markProcessedAndDone">
+        update preg_todo
+        set processed_at = #{processedAt},
+            done = 1,
+            done_at = #{processedAt},
             version = version + 1,
             update_time = now(3)
         where id = #{id} and version = #{version} and processed_at is null

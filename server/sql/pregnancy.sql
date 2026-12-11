@@ -369,9 +369,6 @@ insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, we
 select 'BAG_WEEKLY', 0, '10:00', 0, 0, 1, 'admin', sysdate() from dual
 where not exists (select 1 from preg_reminder_rule where rule_code = 'BAG_WEEKLY' and del_flag = '0');
 insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
-select 'FOLIC_ACID', 1, '20:00', null, null, 1, 'admin', sysdate() from dual
-where not exists (select 1 from preg_reminder_rule where rule_code = 'FOLIC_ACID' and del_flag = '0');
-insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
 select 'DAILY_GROWTH', 1, '09:00', null, null, 1, 'admin', sysdate() from dual
 where not exists (select 1 from preg_reminder_rule where rule_code = 'DAILY_GROWTH' and del_flag = '0');
 insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)

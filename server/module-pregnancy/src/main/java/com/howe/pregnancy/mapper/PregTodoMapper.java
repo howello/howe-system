@@ -164,7 +164,7 @@ public interface PregTodoMapper {
                               @Param("version") Integer version);
 
     /**
-     * 标记本条已处理到期
+     * 标记本条已处理到期（提前完成时调用，完成状态已由用户勾选写入）
      *
      * @param id          待办 ID
      * @param processedAt 处理时刻
@@ -173,6 +173,20 @@ public interface PregTodoMapper {
      */
     int markProcessed(@Param("id") Long id, @Param("processedAt") LocalDateTime processedAt,
                       @Param("version") Integer version);
+
+    /**
+     * 到点提醒后标记本条已处理并自动置为完成
+     *
+     * <p>与 {@link #markProcessed} 共用「只处理一次」的并发保护；
+     * 完成状态由服务端写入，用户之后仍可手动取消勾选。</p>
+     *
+     * @param id          待办 ID
+     * @param processedAt 处理时刻
+     * @param version     预期版本
+     * @return 影响行数
+     */
+    int markProcessedAndDone(@Param("id") Long id, @Param("processedAt") LocalDateTime processedAt,
+                             @Param("version") Integer version);
 
     /**
      * 为系列插入下一期
