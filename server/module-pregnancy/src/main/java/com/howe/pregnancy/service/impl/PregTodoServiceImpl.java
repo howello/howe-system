@@ -435,53 +435,82 @@ public class PregTodoServiceImpl implements IPregTodoService {
         return toVO(todoMapper.selectAnyById(current.getId()));
     }
 
+    /**
+     * 删除待办
+     *
+     * <p>周期待办停止整个时刻的系列。删除是幂等终止操作，
+     * {@code version} 仅用于兼容旧客户端，不再参与校验。</p>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id, Integer version) {
         accessGuard.requireWritable();
-        if (version == null) {
-            throw PregnancyException.versionConflict();
-        }
         PregTodo snapshot = todoMapper.selectAnyById(id);
-        if (snapshot == null || !"0".equals(snapshot.getDelFlag())) {
+        if (snapshot == null) {
             throw PregnancyException.notFound();
+        }
+        if (!"0".equals(snapshot.getDelFlag())) {
+            // 已删除的记录重复删除按幂等处理，避免界面残留数据再次操作时报「资源不存在」。
+            return;
         }
         if (snapshot.getSeriesId() != null) {
             // 统一先锁首条再锁所选条目，随后同事务停止系列。
-            stopSeries(id, version);
+            stopSeries(id);
             return;
         }
         PregTodo todo = todoMapper.selectByIdForUpdate(id);
-        if (todo == null || !version.equals(todo.getVersion())) {
-            throw PregnancyException.versionConflict();
+        if (todo == null) {
+            throw PregnancyException.notFound();
         }
-        if (todoMapper.logicalDelete(id, version, SecurityUtils.getUsername()) == 0) {
+        // 删除同样是幂等的终止操作：列表快照里的版本可能已被到点提醒推进，
+        // 这里只按未删除条件逻辑删除，重复删除直接视为成功。
+        if (todoMapper.logicalDelete(id, SecurityUtils.getUsername()) == 0) {
+            PregTodo current = todoMapper.selectAnyById(id);
+            if (current == null) {
+                throw PregnancyException.notFound();
+            }
+            // 并发下另一请求已先删除：同样按成功处理。
+            if (!"0".equals(current.getDelFlag())) {
+                return;
+            }
             throw PregnancyException.versionConflict();
         }
     }
 
-    /** 停止整个时刻的系列：取消待发提醒并隐藏未提醒、未完成的后续记录。 */
-    private void stopSeries(Long id, Integer version) {
+    /**
+     * 停止整个时刻的系列：取消待发提醒并隐藏未完成的后续记录
+     *
+     * <p>重复删除同一系列按幂等处理：已停止时不再报「资源不存在」，
+     * 只补做取消待发提醒与隐藏残留条目。版本不再参与校验：列表快照里的版本
+     * 可能已被到点续期推进；停止标记的写入由 {@code series_stopped_at is null}
+     * 条件和行锁保证只成功一次。</p>
+     *
+     * @param id 所选待办 ID
+     */
+    private void stopSeries(Long id) {
         PregTodo snapshot = todoMapper.selectAnyById(id);
         if (snapshot == null || snapshot.getSeriesId() == null) {
             throw PregnancyException.notFound();
         }
         PregTodo head = todoMapper.selectSeriesHeadForUpdate(snapshot.getSeriesId());
-        if (head == null || head.getSeriesStoppedAt() != null) {
+        if (head == null) {
             throw PregnancyException.notFound();
         }
         PregTodo todo = todoMapper.selectByIdForUpdate(id);
-        if (todo == null || !version.equals(todo.getVersion())) {
-            throw PregnancyException.versionConflict();
+        if (todo == null) {
+            throw PregnancyException.notFound();
         }
-        int expected = Objects.equals(head.getId(), todo.getId()) ? version : head.getVersion();
-        if (todoMapper.stopSeries(head.getId(), PregnancyTimeUtils.now().toLocalDateTime(), expected) == 0) {
+        // 停止系列是幂等的终止操作：到点提醒或编辑会推进版本，删除不应因此失败。
+        // 并发安全由「先锁首条、再锁条目」和 series_stopped_at is null 条件保证。
+        if (head.getSeriesStoppedAt() == null
+                && todoMapper.stopSeries(head.getId(), PregnancyTimeUtils.now().toLocalDateTime()) == 0) {
             throw PregnancyException.versionConflict();
         }
         int fromNo = todo.getOccurrenceNo() == null ? 1 : todo.getOccurrenceNo();
         List<PregTodo> rows = todoMapper.selectSeriesFromForUpdate(head.getId(), fromNo);
         for (PregTodo row : rows) {
-            if (row.getProcessedAt() == null && !Boolean.TRUE.equals(row.getDone())) {
+            // 未完成条目（含已提醒但未勾选的）都不应再发出提醒。
+            if (!Boolean.TRUE.equals(row.getDone())) {
                 taskMapper.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, row.getId(),
                         PregnancyTimeUtils.now().toLocalDateTime());
             }

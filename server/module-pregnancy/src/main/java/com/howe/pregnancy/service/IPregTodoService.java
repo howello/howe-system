@@ -56,8 +56,10 @@ public interface IPregTodoService {
     /**
      * 删除待办；周期待办停止整个时刻的系列
      *
+     * <p>删除是幂等的终止操作：重复删除或版本已被到点提醒推进时仍然成功。</p>
+     *
      * @param id      待办 ID
-     * @param version 版本
+     * @param version 版本（兼容旧客户端，不参与校验）
      */
     void delete(Long id, Integer version);
 

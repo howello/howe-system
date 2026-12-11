@@ -158,15 +158,18 @@ public class PregCalendarController extends BaseController {
     /**
      * 逻辑删除待办
      *
+     * <p>删除是幂等的终止操作：版本参数保留用于兼容旧客户端，
+     * 服务端不再因到点提醒推进版本而拒绝删除。</p>
+     *
      * @param id      待办 ID
-     * @param version 版本
+     * @param version 版本（兼容旧客户端）
      * @return 操作结果
      */
-    @Operation(summary = "删除待办", description = "逻辑删除")
+    @Operation(summary = "删除待办", description = "逻辑删除；周期系列停止该时刻的整个系列，重复删除视为成功")
     @Log(title = "孕期待办", businessType = BusinessType.DELETE)
     @DeleteMapping("/todos/{id}")
     public AjaxResult removeTodo(@PathVariable("id") Long id,
-                                 @RequestParam("version") Integer version) {
+                                 @RequestParam(value = "version", required = false) Integer version) {
         todoService.delete(id, version);
         return success();
     }

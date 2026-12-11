@@ -42,9 +42,16 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         t.create_by, t.create_time, t.update_by, t.update_time, t.remark, t.del_flag
     </sql>
 
-    <!-- 旧建议待办填有窗口日期，仅保留存量数据。 -->
+    <!-- 旧建议待办填有窗口日期，仅保留存量数据。
+         已停止的周期系列只保留已完成的历史记录：历史版本可能留下未隐藏的
+         已提醒未完成条目，这里统一兜底，避免删除后仍出现在列表和日历里。 -->
     <sql id="visibleTodo">
         t.del_flag = '0' and t.checkup_occurrence_date is null
+        and (t.done = 1 or t.series_id is null
+            or not exists (
+                select 1 from preg_todo h
+                where h.id = t.series_id and h.series_stopped_at is not null
+            ))
     </sql>
 
     <select id="selectList" resultMap="TodoResult">
@@ -328,19 +335,23 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         for update
     </select>
 
+    <!-- 停止系列只写一次：重复删除同一时刻时保持幂等。 -->
     <update id="stopSeries">
         update preg_todo
         set series_stopped_at = #{stoppedAt},
             version = version + 1,
             update_time = now(3)
-        where id = #{id} and version = #{expectedVersion}
+        where id = #{id} and series_stopped_at is null
     </update>
 
+    <!-- 停止系列时隐藏本期及后续所有未完成条目。
+         已提醒但未勾选的条目同样属于被停止的待办，不能留在列表里；
+         已完成的历史记录保留可查。 -->
     <update id="hideUnprocessedFrom">
         update preg_todo
         set del_flag = '2', version = version + 1, update_time = now(3)
         where series_id = #{seriesId} and occurrence_no &gt;= #{occurrenceNo}
-          and del_flag = '0' and processed_at is null and done = 0
+          and del_flag = '0' and done = 0
     </update>
 
     <update id="bumpSeriesHeadVersion">
@@ -349,13 +360,14 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id} and version = #{expectedVersion}
     </update>
 
+    <!-- 删除是幂等的终止操作：只按未删除条件生效，不比对列表快照里的版本。 -->
     <update id="logicalDelete">
         update preg_todo
         set del_flag    = '2',
             version     = version + 1,
             update_by   = #{updateBy},
             update_time = now(3)
-        where id = #{id} and version = #{version} and del_flag = '0' and checkup_occurrence_date is null
+        where id = #{id} and del_flag = '0' and checkup_occurrence_date is null
     </update>
 
     <select id="selectByDay" resultMap="TodoResult">

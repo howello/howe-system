@@ -211,18 +211,16 @@ public interface PregTodoMapper {
                                              @Param("occurrenceNo") Integer occurrenceNo);
 
     /**
-     * 停止系列并递增首条版本
+     * 停止系列并递增首条版本；已停止的系列不再重复写入
      *
-     * @param id             首条待办 ID
-     * @param stoppedAt      停止时刻
-     * @param expectedVersion 预期首条版本
-     * @return 影响行数
+     * @param id        首条待办 ID
+     * @param stoppedAt 停止时刻
+     * @return 影响行数，0 表示系列此前已停止
      */
-    int stopSeries(@Param("id") Long id, @Param("stoppedAt") LocalDateTime stoppedAt,
-                   @Param("expectedVersion") Integer expectedVersion);
+    int stopSeries(@Param("id") Long id, @Param("stoppedAt") LocalDateTime stoppedAt);
 
     /**
-     * 隐藏系列中从指定期号起尚未提醒且未完成的条目
+     * 隐藏系列中从指定期号起尚未完成的条目（已提醒但未勾选的也一并隐藏）
      *
      * @param seriesId     系列 ID
      * @param occurrenceNo 起始期号
@@ -241,14 +239,16 @@ public interface PregTodoMapper {
     int bumpSeriesHeadVersion(@Param("id") Long id, @Param("expectedVersion") Integer expectedVersion);
 
     /**
-     * 逻辑删除
+     * 逻辑删除未删除的待办
+     *
+     * <p>不比对版本：列表快照里的版本可能已被到点提醒推进，
+     * 删除作为幂等终止操作只按未删除条件生效。</p>
      *
      * @param id       待办 ID
-     * @param version  版本
      * @param updateBy 操作人
      * @return 影响行数
      */
-    int logicalDelete(@Param("id") Long id, @Param("version") Integer version,
+    int logicalDelete(@Param("id") Long id,
                       @Param("updateBy") String updateBy);
 
     /**
