@@ -228,7 +228,8 @@ export function getNormalPath(p: string): string {
 
 // 验证是否为blob格式
 export function blobValidate(data: Blob): boolean {
-  return data.type !== 'application/json'
+  const mediaType = data.type.split(';', 1)[0].trim().toLowerCase()
+  return mediaType !== 'application/json' && mediaType !== 'application/problem+json'
 }
 
 // 拼接可访问的文件地址

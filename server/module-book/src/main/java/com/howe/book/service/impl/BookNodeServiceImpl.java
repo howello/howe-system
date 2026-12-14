@@ -221,6 +221,7 @@ public class BookNodeServiceImpl implements BookNodeService {
                 && existing.getNodeType().equals(input.getNodeType())
                 && java.util.Objects.equals(existing.getParentId(), input.getParentId())
                 && existing.getTitle().equals(input.getTitle())
+                && java.util.Objects.equals(existing.getSortOrder(), input.getSortOrder())
                 && java.util.Objects.equals(existing.getCoverKind(), input.getCoverKind())
                 && java.util.Objects.equals(existing.getCoverRef(), input.getCoverRef())
                 && sameContent(existing.getContentJson(), input.getContentJson())) {

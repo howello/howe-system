@@ -38,38 +38,37 @@ service.interceptors.request.use((config: any) => {
     config.params = {}
     config.url = url
   }
-  if (!isRepeatSubmit && (config.method === 'post' || config.method === 'put')) {
+  // multipart 含文件，JSON 序列化后恒为 {}，用它判重会误拦不同文件的上传。
+  if (!isRepeatSubmit && !(config.data instanceof FormData) && (config.method === 'post' || config.method === 'put')) {
     const requestObj = {
       url: config.url,
       data: typeof config.data === 'object' ? JSON.stringify(config.data) : config.data,
       time: new Date().getTime()
     }
-    const requestSize = Object.keys(JSON.stringify(requestObj)).length // 请求数据大小
+    const requestSize = JSON.stringify(requestObj).length
     const limitSize = 5 * 1024 * 1024 // 限制存放数据5M
     if (requestSize >= limitSize) {
       console.warn(`[${config.url}]: ` + '请求数据大小超出允许的5M限制，无法进行防重复提交验证。')
       return config
     }
-    const sessionObj = cache.session.getJSON('sessionObj')
-    if (sessionObj === undefined || sessionObj === null || sessionObj === '') {
-      cache.session.setJSON('sessionObj', requestObj)
-    } else {
-      const s_url = sessionObj.url                // 请求地址
-      const s_data = sessionObj.data              // 请求数据
-      const s_time = sessionObj.time              // 请求时间
-      if (s_data === requestObj.data && requestObj.time - s_time < interval && s_url === requestObj.url) {
+    try {
+      const previous = cache.session.getJSON('sessionObj')
+      if (previous && previous.url === requestObj.url && previous.data === requestObj.data
+          && requestObj.time - previous.time < interval) {
         const message = '数据正在处理，请勿重复提交'
-        console.warn(`[${s_url}]: ` + message)
+        console.warn(`[${requestObj.url}]: ` + message)
         return Promise.reject(new Error(message))
-      } else {
-        cache.session.setJSON('sessionObj', requestObj)
       }
+      cache.session.setJSON('sessionObj', requestObj)
+    } catch {
+      // 浏览器禁用会话存储或空间不足时，缓存失败不能阻断正常提交。
+      console.warn('无法缓存本次请求，已跳过前端重复提交检查')
     }
   }
   return config
 }, (error: any) => {
-    console.log(error)
-    Promise.reject(error)
+  console.log(error)
+  return Promise.reject(error)
 })
 
 // 响应拦截器
