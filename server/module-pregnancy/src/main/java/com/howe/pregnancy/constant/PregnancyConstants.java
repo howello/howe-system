@@ -229,6 +229,9 @@ public final class PregnancyConstants {
     /** 配置键：末次月经日期 */
     public static final String CONFIG_LAST_MENSTRUAL_PERIOD = "pregnancy.lastMenstrualPeriod";
 
+    /** 配置键：允许自动解析的商品页面域名（逗号分隔，空表示关闭） */
+    public static final String CONFIG_PRODUCT_PAGE_HOSTS = "pregnancy.bag.productHosts";
+
     /**
      * 工具类不允许实例化
      */

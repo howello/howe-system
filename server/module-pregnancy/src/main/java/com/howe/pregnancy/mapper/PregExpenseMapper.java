@@ -50,6 +50,29 @@ public interface PregExpenseMapper {
                                    @Param("sourceSlot") String sourceSlot);
 
     /**
+     * 按来源与槽位查询单条费用（含已软删行）
+     *
+     * <p>唯一键不含删除标记，清空后再填同一槽位必须复用原行，
+     * 否则插入会与历史软删行冲突。</p>
+     *
+     * @param sourceType 来源类型
+     * @param sourceId   来源 ID
+     * @param sourceSlot 槽位
+     * @return 费用，不存在返回 null
+     */
+    PregExpense selectBySourceSlotIncludingDeleted(@Param("sourceType") String sourceType,
+                                                   @Param("sourceId") Long sourceId,
+                                                   @Param("sourceSlot") String sourceSlot);
+
+    /**
+     * 恢复已软删的槽位行并重写内容
+     *
+     * @param expense 费用
+     * @return 影响行数
+     */
+    int restore(PregExpense expense);
+
+    /**
      * 按主键查询
      *
      * @param id 费用 ID

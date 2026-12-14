@@ -39,8 +39,9 @@ import java.util.Objects;
 /**
  * 产检服务实现
  *
- * <p>状态机：{@code PLANNED ⇄ BOOKED → COMPLETED}，任意状态可 {@code CANCELLED}。
- * 完成、撤销完成、改期与取消都递增父版本，使旧提醒失效；建议窗口与实际预约分开保存。</p>
+ * <p>状态机：{@code PLANNED ⇄ BOOKED → COMPLETED}，未完成的计划可 {@code CANCELLED}。
+ * 标记完成后不可撤销、不可删除，也不可取消；完成、改期与取消都递增父版本，
+ * 使旧提醒失效；建议窗口与实际预约分开保存。</p>
  *
  * @author howe
  */
@@ -311,26 +312,27 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         return toVO(saved, true);
     }
 
+    /**
+     * 撤销完成（已废弃）
+     *
+     * <p>产检标记完成后不再允许撤销；保留旧路由以向旧客户端返回明确的状态错误，
+     * 而不是 404。完成日期、状态和版本均保持不变。</p>
+     *
+     * @param id   产检 ID
+     * @param body 状态请求
+     * @return 不会返回
+     */
     @Override
+    @Deprecated
     @Transactional(rollbackFor = Exception.class)
     public CheckupVO reopen(Long id, CheckupStateBody body) {
         accessGuard.requireWritable();
         PregCheckup checkup = requireCheckup(id);
         requireVersion(body.getVersion());
-        if (!PregnancyConstants.CHECKUP_COMPLETED.equals(checkup.getStatus())) {
-            throw PregnancyException.invalidState("只有已完成的产检可以撤销完成");
+        if (PregnancyConstants.CHECKUP_COMPLETED.equals(checkup.getStatus())) {
+            throw PregnancyException.invalidState("已完成的产检不能撤销");
         }
-        checkup.setCompletedDate(null);
-        checkup.setStatus(checkup.getAppointmentDate() != null
-                ? PregnancyConstants.CHECKUP_BOOKED : PregnancyConstants.CHECKUP_PLANNED);
-        checkup.setVersion(body.getVersion());
-        checkup.setUpdateBy(SecurityUtils.getUsername());
-        if (checkupMapper.update(checkup) == 0) {
-            throw PregnancyException.versionConflict();
-        }
-        PregCheckup saved = checkupMapper.selectById(id);
-        syncAppointmentTodo(saved);
-        return toVO(saved, true);
+        throw PregnancyException.invalidState("只有已完成的产检可以撤销完成");
     }
 
     @Override
@@ -341,6 +343,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         requireVersion(body.getVersion());
         if (PregnancyConstants.CHECKUP_CANCELLED.equals(checkup.getStatus())) {
             return toVO(checkup, true);
+        }
+        if (PregnancyConstants.CHECKUP_COMPLETED.equals(checkup.getStatus())) {
+            throw PregnancyException.invalidState("已完成的产检不能取消");
         }
         checkup.setStatus(PregnancyConstants.CHECKUP_CANCELLED);
         checkup.setVersion(body.getVersion());
@@ -355,13 +360,16 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         return toVO(saved, true);
     }
 
-    /** 软删产检，保留独立保存的报告并解除关联。 */
+    /** 软删产检，保留独立保存的报告并解除关联；已完成的产检不能删除。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id, Integer version) {
         accessGuard.requireWritable();
         requireVersion(version);
-        requireCheckup(id);
+        PregCheckup checkup = requireCheckup(id);
+        if (PregnancyConstants.CHECKUP_COMPLETED.equals(checkup.getStatus())) {
+            throw PregnancyException.invalidState("已完成的产检不能删除");
+        }
         if (checkupMapper.logicalDelete(id, version, SecurityUtils.getUsername()) == 0) {
             throw PregnancyException.versionConflict();
         }

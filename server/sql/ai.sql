@@ -145,7 +145,7 @@ create table ai_image_asset (
 -- 「AI 管理 > 场景路由」里手工维护。
 -- 场景标识与 module-meal 代码里写死的常量一致，不要改名。
 -- ----------------------------------------------------------------------------
-delete from ai_scene_route where scene in ('meal.dish.generate', 'meal.dish.audit', 'meal.dish.update', 'meal.dish.search', 'meal.dish.cover', 'app.version.log', 'meal.category.review', 'meal.order.prep');
+delete from ai_scene_route where scene in ('meal.dish.generate', 'meal.dish.audit', 'meal.dish.update', 'meal.dish.search', 'meal.dish.cover', 'app.version.log', 'meal.category.review', 'meal.order.prep', 'pregnancy.bag.identify');
 
 -- 对话补齐：优先名为 deepseek-flash 的对话模型，否则取首个启用的对话模型
 insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
@@ -209,6 +209,25 @@ select 'meal.dish.cover', '菜品封面生成', 'IMAGE', m.id, '{"size":"1024*10
 from ai_model m
 where m.capability = 'IMAGE' and m.enabled = 1
 order by m.id asc
+limit 1;
+
+-- 待产包物品识别：文本走 CHAT，截图走 VISION；无可用模型时不写入（接口降级为仅链接解析）
+insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
+select 'pregnancy.bag.identify', '待产包物品识别', 'CHAT', m.id,
+       '{"temperature":0.2,"maxTokens":1200,"timeoutMs":18000}', 1,
+       '待产包添加物品-文本与链接识别', 'admin', sysdate()
+from ai_model m
+where m.capability = 'CHAT' and m.enabled = 1
+order by (m.model_name = 'deepseek-flash') desc, m.id asc
+limit 1;
+
+insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
+select 'pregnancy.bag.identify', '待产包物品识别', 'VISION', m.id,
+       '{"temperature":0.2,"maxTokens":1200,"timeoutMs":20000}', 1,
+       '待产包添加物品-图片识别', 'admin', sysdate()
+from ai_model m
+where m.capability = 'VISION' and m.enabled = 1
+order by (m.model_name = 'deepseek-flash') desc, m.id asc
 limit 1;
 
 -- ----------------------------------------------------------------------------

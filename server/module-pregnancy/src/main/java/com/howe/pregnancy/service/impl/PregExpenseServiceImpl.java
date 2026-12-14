@@ -190,10 +190,11 @@ public class PregExpenseServiceImpl implements IPregExpenseService {
     @Transactional(rollbackFor = Exception.class)
     public void upsertTotal(String sourceType, Long sourceId, String category, String label,
                             BigDecimal amount, LocalDate spentDate, String requestId) {
-        PregExpense existing = expenseMapper.selectBySourceSlot(sourceType, sourceId,
+        // TOTAL 槽位唯一键不含 del_flag，必须连同已软删行一起查找才能复用原槽位
+        PregExpense existing = expenseMapper.selectBySourceSlotIncludingDeleted(sourceType, sourceId,
                 PregnancyConstants.EXPENSE_SLOT_TOTAL);
         if (amount == null) {
-            if (existing != null) {
+            if (existing != null && "0".equals(existing.getDelFlag())) {
                 expenseMapper.logicalDelete(existing.getId(), existing.getVersion());
             }
             return;
@@ -212,6 +213,20 @@ public class PregExpenseServiceImpl implements IPregExpenseService {
             expense.setRequestHash(RequestHashUtils.hash(sourceType, sourceId, amount.toPlainString()));
             expense.setCreateBy(SecurityUtils.getUsername());
             expenseMapper.insert(expense);
+            return;
+        }
+        if ("2".equals(existing.getDelFlag())) {
+            existing.setCategoryCode(category);
+            existing.setLabel(label);
+            existing.setAmount(amount);
+            existing.setSpentDate(spentDate == null ? PregnancyTimeUtils.businessToday() : spentDate);
+            existing.setActorUserId(accessGuard.currentUserId());
+            existing.setRequestId(requestId);
+            existing.setRequestHash(RequestHashUtils.hash(sourceType, sourceId, amount.toPlainString()));
+            existing.setUpdateBy(SecurityUtils.getUsername());
+            if (expenseMapper.restore(existing) == 0) {
+                throw PregnancyException.versionConflict();
+            }
             return;
         }
         existing.setCategoryCode(category);

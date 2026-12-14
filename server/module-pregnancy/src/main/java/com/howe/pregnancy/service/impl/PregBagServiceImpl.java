@@ -104,6 +104,10 @@ public class PregBagServiceImpl implements IPregBagService {
         if (purchaseDate != null) {
             hash = RequestHashUtils.hash(hash, purchaseDate);
         }
+        if (hasProductInfo(body)) {
+            hash = RequestHashUtils.hash(hash, body.getSourceUrl(), body.getSourceImageUrl(),
+                    body.getReferencePrice());
+        }
 
         PregBagItem existing = bagMapper.selectItemByRequest(requestId);
         if (existing != null) {
@@ -126,6 +130,9 @@ public class PregBagServiceImpl implements IPregBagService {
         item.setBrand(body.getBrand());
         item.setChannel(body.getChannel());
         item.setPurchaseDate(purchaseDate);
+        item.setSourceUrl(normalizeSourceUrl(body.getSourceUrl()));
+        item.setSourceImageUrl(normalizeSourceUrl(body.getSourceImageUrl()));
+        item.setReferencePrice(parseReferencePrice(body.getReferencePrice()));
         item.setPrepared(Boolean.TRUE.equals(body.getPrepared()));
         item.setSortOrder(nextSortOrder(bagId));
         item.setActorUserId(actor);
@@ -175,6 +182,15 @@ public class PregBagServiceImpl implements IPregBagService {
         }
         if (body.getPrepared() != null) {
             item.setPrepared(body.getPrepared());
+        }
+        if (body.getSourceUrl() != null) {
+            item.setSourceUrl(normalizeSourceUrl(body.getSourceUrl()));
+        }
+        if (body.getSourceImageUrl() != null) {
+            item.setSourceImageUrl(normalizeSourceUrl(body.getSourceImageUrl()));
+        }
+        if (body.getReferencePrice() != null) {
+            item.setReferencePrice(parseReferencePrice(body.getReferencePrice()));
         }
         item.setVersion(body.getVersion());
         item.setUpdateBy(SecurityUtils.getUsername());
@@ -339,6 +355,72 @@ public class PregBagServiceImpl implements IPregBagService {
     }
 
     /**
+     * 判断请求是否携带商品信息
+     *
+     * @param body 保存请求
+     * @return 任一商品字段非空返回 true
+     */
+    private boolean hasProductInfo(BagItemSaveBody body) {
+        return body.getSourceUrl() != null || body.getSourceImageUrl() != null
+                || body.getReferencePrice() != null;
+    }
+
+    /**
+     * 规范化并校验商品链接
+     *
+     * <p>只接受 https 绝对地址，拒绝脚本、data、file、intent 等协议和带凭据的地址；
+     * 保存链接不发起网络请求，抓取由识别服务单独做严格校验。</p>
+     *
+     * @param value 链接或空字符串
+     * @return 链接，空字符串返回 null
+     */
+    private String normalizeSourceUrl(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String text = value.trim();
+        try {
+            java.net.URI uri = java.net.URI.create(text);
+            String scheme = uri.getScheme();
+            if (scheme == null || !"https".equalsIgnoreCase(scheme)
+                    || uri.getHost() == null || uri.getHost().isBlank()
+                    || uri.getUserInfo() != null) {
+                throw new IllegalArgumentException();
+            }
+            if (text.length() > 2048) {
+                throw PregnancyException.invalid("商品链接长度不能超过2048");
+            }
+            return text;
+        } catch (IllegalArgumentException e) {
+            throw PregnancyException.invalid("商品链接必须是有效的 https 地址");
+        }
+    }
+
+    /**
+     * 解析参考价
+     *
+     * <p>参考价只用于展示，不写入实付费用；空字符串表示清空。</p>
+     *
+     * @param value 金额文本
+     * @return 参考价，空字符串返回 null
+     */
+    private BigDecimal parseReferencePrice(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            BigDecimal amount = new BigDecimal(value.trim());
+            if (amount.signum() < 0 || amount.stripTrailingZeros().scale() > 2
+                    || amount.compareTo(new BigDecimal("9999999999.99")) > 0) {
+                throw PregnancyException.invalid("参考价格式不正确");
+            }
+            return amount.setScale(2, java.math.RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            throw PregnancyException.invalid("参考价格式不正确");
+        }
+    }
+
+    /**
      * 计算下一个排序值
      *
      * @param bagId 清单 ID
@@ -453,6 +535,10 @@ public class PregBagServiceImpl implements IPregBagService {
         vo.setBrand(item.getBrand());
         vo.setChannel(item.getChannel());
         vo.setPurchaseDate(PregnancyTimeUtils.formatDate(item.getPurchaseDate()));
+        vo.setSourceUrl(item.getSourceUrl());
+        vo.setSourceImageUrl(item.getSourceImageUrl());
+        vo.setReferencePrice(item.getReferencePrice() == null ? null
+                : item.getReferencePrice().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
         vo.setIntroduction(seedProvider.bagIntroduction(item.getCategory(), item.getName()));
         vo.setImageUrl(seedProvider.bagImage(item.getCategory(), item.getName()));
         vo.setSortOrder(item.getSortOrder());

@@ -42,6 +42,15 @@ public class BagItemUpdateBody {
     @Schema(description = "购买日期（YYYY-MM-DD）")
     private String purchaseDate;
 
+    @Schema(description = "商品链接；空字符串显式清空，省略不改")
+    private String sourceUrl;
+
+    @Schema(description = "识别时匹配到的商品图地址；空字符串显式清空，省略不改")
+    private String sourceImageUrl;
+
+    @Schema(description = "识别参考价；空字符串显式清空，省略不改")
+    private String referencePrice;
+
     @Schema(description = "是否已准备")
     private Boolean prepared;
 

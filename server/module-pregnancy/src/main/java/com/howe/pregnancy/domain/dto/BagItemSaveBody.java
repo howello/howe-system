@@ -53,6 +53,17 @@ public class BagItemSaveBody {
     @Schema(description = "购买日期（YYYY-MM-DD）")
     private String purchaseDate;
 
+    @Schema(description = "商品链接，仅保存不主动抓取")
+    @Size(max = 2048, message = "商品链接长度不能超过2048")
+    private String sourceUrl;
+
+    @Schema(description = "识别时匹配到的商品图地址")
+    @Size(max = 2048, message = "商品图地址长度不能超过2048")
+    private String sourceImageUrl;
+
+    @Schema(description = "识别参考价，仅供参考")
+    private String referencePrice;
+
     @Schema(description = "是否已准备")
     private Boolean prepared;
 

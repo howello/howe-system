@@ -127,6 +127,30 @@ public class PrivateFileStorage {
     }
 
     /**
+     * 有界读取文件字节
+     *
+     * <p>先按上限校验文件大小，再读取；读取后再次校验实际字节数，
+     * 防止并发替换或声明与实际不符。</p>
+     *
+     * @param storageKey 存储键
+     * @param maxBytes   允许的最大字节数
+     * @return 文件字节
+     * @throws IOException 读取失败或超限
+     */
+    public byte[] readAll(String storageKey, long maxBytes) throws IOException {
+        Path target = resolve(storageKey);
+        long size = Files.size(target);
+        if (size <= 0 || size > maxBytes) {
+            throw new IOException("文件大小超出识别上限");
+        }
+        byte[] bytes = Files.readAllBytes(target);
+        if (bytes.length > maxBytes) {
+            throw new IOException("文件大小超出识别上限");
+        }
+        return bytes;
+    }
+
+    /**
      * 取文件大小
      *
      * @param storageKey 存储键

@@ -47,6 +47,15 @@ public class BagItemVO {
     @Schema(description = "购买日期（YYYY-MM-DD）")
     private String purchaseDate;
 
+    @Schema(description = "商品链接，仅保存不主动抓取")
+    private String sourceUrl;
+
+    @Schema(description = "识别时匹配到的商品图地址")
+    private String sourceImageUrl;
+
+    @Schema(description = "识别参考价，仅供参考")
+    private String referencePrice;
+
     @Schema(description = "清单提供的物品介绍")
     private String introduction;
 

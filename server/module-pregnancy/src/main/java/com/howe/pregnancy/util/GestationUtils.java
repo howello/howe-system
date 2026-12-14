@@ -8,8 +8,9 @@ import java.time.temporal.ChronoUnit;
 /**
  * 孕周与倒计时计算
  *
- * <p>全项目统一的孕周口径：预产期当天为 40 周 0 天，即
- * {@code gestationalDay = 280 + daysBetween(dueDate, date)}。负值表示孕前。</p>
+ * <p>全项目统一的孕周口径：预产期当天为 40 周 1 天，即
+ * {@code gestationalDay = 280 + daysBetween(dueDate, date)}；每周天数从 1 开始展示。
+ * 负值表示孕前。</p>
  *
  * <p>孕周只在展示时计算，不写入业务记录；调整预产期后历史日期按新值重算，
  * 但原始发生日期与时刻不变。</p>
@@ -53,13 +54,16 @@ public final class GestationUtils {
     /**
      * 计算孕周内天数
      *
+     * <p>每周从第 1 天开始展示：孕 0 周 1 天对应末次月经首日，
+     * 孕 0 周 7 天对应第一周末，次日进入孕 1 周 1 天。</p>
+     *
      * @param dueDate 预产期
      * @param date    查询日期
      * @return 天数；孕前或缺少预产期返回 null
      */
     public static Integer dayOfWeek(LocalDate dueDate, LocalDate date) {
         Integer day = gestationalDay(dueDate, date);
-        return day == null || day < 0 ? null : day % 7;
+        return day == null || day < 0 ? null : day % 7 + 1;
     }
 
     /**
@@ -75,6 +79,8 @@ public final class GestationUtils {
 
     /**
      * 格式化孕周为「N 周 M 天」
+     *
+     * <p>周内天数从 1 到 7，例如预产期当天为「40 周 1 天」。</p>
      *
      * @param dueDate 预产期
      * @param date    查询日期

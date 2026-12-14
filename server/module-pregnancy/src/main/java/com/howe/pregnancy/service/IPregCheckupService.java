@@ -106,12 +106,14 @@ public interface IPregCheckupService {
     CheckupVO complete(Long id, CheckupStateBody body);
 
     /**
-     * 撤销完成
+     * 撤销完成（已废弃）
      *
      * @param id   产检 ID
      * @param body 请求
-     * @return 更新后的产检
+     * @return 不会返回成功
+     * @deprecated 产检标记完成后不可撤销
      */
+    @Deprecated
     CheckupVO reopen(Long id, CheckupStateBody body);
 
     /**

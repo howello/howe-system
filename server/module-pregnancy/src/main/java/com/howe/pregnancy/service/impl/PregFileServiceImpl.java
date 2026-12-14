@@ -154,6 +154,35 @@ public class PregFileServiceImpl implements IPregFileService {
     }
 
     @Override
+    public IdentifyImage readTempImage(Long id, long maxBytes) {
+        Set<String> roles = accessGuard.requireWritable();
+        PregFile file = fileMapper.selectById(id);
+        if (file == null || PregnancyConstants.FILE_DELETING.equals(file.getState())) {
+            throw PregnancyException.notFound();
+        }
+        Long current = accessGuard.currentUserId();
+        if (!current.equals(file.getUploaderUserId())) {
+            throw PregnancyException.notFound();
+        }
+        if (!PregnancyConstants.FILE_TEMP.equals(file.getState())) {
+            throw PregnancyException.invalidState("仅未绑定的临时图片可用于识别");
+        }
+        if (file.getSizeBytes() == null || file.getSizeBytes() <= 0 || file.getSizeBytes() > maxBytes) {
+            throw PregnancyException.invalid("图片过大，请压缩后重新选择");
+        }
+        if (!java.util.Set.of("image/jpeg", "image/png", "image/webp").contains(file.getMimeType())) {
+            throw PregnancyException.unsupportedFileType(file.getMimeType());
+        }
+        try {
+            byte[] bytes = storage.readAll(file.getStorageKey(), maxBytes);
+            return new IdentifyImage(bytes, file.getMimeType());
+        } catch (IOException e) {
+            log.error("读取识别用孕期图片失败：id={}", id, e);
+            throw PregnancyException.notFound();
+        }
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         Set<String> roles = accessGuard.requireWritable();

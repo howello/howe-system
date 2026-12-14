@@ -148,13 +148,15 @@ public class PregCheckupController extends BaseController {
     }
 
     /**
-     * 撤销完成
+     * 撤销完成（已废弃）
      *
      * @param id   产检 ID
      * @param body 请求
-     * @return 更新后的产检
+     * @return 不会返回成功
      */
-    @Operation(summary = "撤销完成", description = "按是否仍有预约恢复 BOOKED 或 PLANNED")
+    @Operation(summary = "撤销完成（已废弃）", description = "产检标记完成后不可撤销，旧接口始终返回状态错误",
+            deprecated = true)
+    @Deprecated
     @Log(title = "孕期产检", businessType = BusinessType.UPDATE)
     @PostMapping("/{id}/reopen")
     public AjaxResult reopen(@PathVariable("id") Long id,

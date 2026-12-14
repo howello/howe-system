@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
@@ -54,6 +55,15 @@ public class PregBagItem extends BaseEntity {
 
     /** 购买日期 */
     private LocalDate purchaseDate;
+
+    @Schema(description = "商品链接，仅保存不主动抓取")
+    private String sourceUrl;
+
+    @Schema(description = "识别时匹配到的商品图地址")
+    private String sourceImageUrl;
+
+    @Schema(description = "识别参考价，仅供参考，不写入实付费用")
+    private BigDecimal referencePrice;
 
     @Schema(description = "排序")
     private Integer sortOrder;

@@ -143,4 +143,24 @@ public final class PregnancyConfig {
     public static boolean wecomEnabled() {
         return ConfigUtils.getBoolean(ConfigConstants.PREGNANCY_WECOM_ENABLED, false);
     }
+
+    /**
+     * 读取允许解析的商品页面域名
+     *
+     * <p>逗号分隔，仅匹配精确域名；空值表示关闭链接自动解析，
+     * 仍然允许保存链接本身。</p>
+     *
+     * @return 域名列表，未配置返回空列表
+     */
+    public static java.util.List<String> productPageAllowedHosts() {
+        String text = ConfigUtils.getString(PregnancyConstants.CONFIG_PRODUCT_PAGE_HOSTS);
+        if (text == null || text.isBlank()) {
+            return java.util.List.of();
+        }
+        return java.util.Arrays.stream(text.split(","))
+                .map(String::trim)
+                .filter(item -> !item.isEmpty())
+                .map(item -> item.toLowerCase(java.util.Locale.ROOT))
+                .toList();
+    }
 }

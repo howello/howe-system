@@ -5,9 +5,12 @@ import com.howe.common.core.controller.BaseController;
 import com.howe.common.core.domain.AjaxResult;
 import com.howe.common.core.page.TableDataInfo;
 import com.howe.common.enums.BusinessType;
+import com.howe.pregnancy.domain.dto.BagItemIdentifyBody;
 import com.howe.pregnancy.domain.dto.BagItemSaveBody;
+import com.howe.pregnancy.domain.vo.BagItemIdentifyVO;
 import com.howe.pregnancy.domain.vo.BagItemVO;
 import com.howe.pregnancy.domain.vo.BagVO;
+import com.howe.pregnancy.service.IPregBagIdentifyService;
 import com.howe.pregnancy.service.IPregBagService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -39,6 +42,8 @@ import java.util.Map;
 public class PregBagController extends BaseController {
 
     private final IPregBagService bagService;
+
+    private final IPregBagIdentifyService identifyService;
 
     /**
      * 查询清单与默认清单
@@ -81,6 +86,22 @@ public class PregBagController extends BaseController {
     @GetMapping("/bag-items/{id}")
     public AjaxResult getItem(@PathVariable("id") Long id) {
         return success(bagService.getItem(id));
+    }
+
+    /**
+     * 识别待产包物品
+     *
+     * <p>只返回可编辑草稿，不创建物品、费用或内容生成任务；图片需先上传为 TEMP 文件。</p>
+     *
+     * @param body 识别请求
+     * @return 可编辑草稿
+     */
+    @Operation(summary = "识别待产包物品",
+            description = "文本、链接、图片至少一项；链接仅解析白名单商品页，AI 结果只回填空字段")
+    @Log(title = "孕期待产包", businessType = BusinessType.OTHER)
+    @PostMapping("/bag-items/identify")
+    public AjaxResult identify(@Valid @RequestBody BagItemIdentifyBody body) {
+        return success(identifyService.identify(body));
     }
 
     /**

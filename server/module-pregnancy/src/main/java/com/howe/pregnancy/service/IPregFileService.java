@@ -74,6 +74,18 @@ public interface IPregFileService {
     void detachAll(String ownerType, Long ownerId);
 
     /**
+     * 读取当前上传者自己的 TEMP 图片，供 AI 识别使用
+     *
+     * <p>只允许上传者本人、TEMP 状态、未删除且格式受支持的文件；不接受他人
+     * 已绑定报告图，避免绕过业务可见性把图片送给外部模型。</p>
+     *
+     * @param id          文件 ID
+     * @param maxBytes    允许的最大字节数
+     * @return 字节与 MIME
+     */
+    IdentifyImage readTempImage(Long id, long maxBytes);
+
+    /**
      * 文件内容
      *
      * @param inputStream 内容流
@@ -82,5 +94,14 @@ public interface IPregFileService {
      * @param fileName    原始文件名
      */
     record FileContent(java.io.InputStream inputStream, String mimeType, long sizeBytes, String fileName) {
+    }
+
+    /**
+     * 识别用图片字节
+     *
+     * @param bytes    图片字节
+     * @param mimeType MIME 类型
+     */
+    record IdentifyImage(byte[] bytes, String mimeType) {
     }
 }
