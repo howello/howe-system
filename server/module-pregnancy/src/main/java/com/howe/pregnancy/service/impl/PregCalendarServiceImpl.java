@@ -79,7 +79,9 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
         }
         LocalDate dueDate = PregnancyConfig.dueDate();
         Map<LocalDate, Integer> measurementCounts = toCountMap(measurementMapper.countByDay(from, to));
-        Map<LocalDate, Integer> todoCounts = toCountMap(todoMapper.countByDay(from, to));
+        List<Map<String, Object>> todoRows = todoMapper.countByDay(from, to);
+        Map<LocalDate, Integer> todoCounts = toCountMap(todoRows);
+        Map<LocalDate, Integer> pendingTodoCounts = toCountMap(todoRows, "pendingTotal");
         Map<LocalDate, Integer> checkupCounts = toCountMap(checkupMapper.countByDay(from, to));
         Map<LocalDate, Integer> reportCounts = toCountMap(reportMapper.countByDay(from, to));
 
@@ -96,7 +98,9 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             Map<String, Integer> counts = new LinkedHashMap<>();
             addMarker(markers, counts, PregnancyConstants.MARKER_MEASUREMENT,
                     measurementCounts.get(date), "records");
-            addMarker(markers, counts, PregnancyConstants.MARKER_TODO, todoCounts.get(date), "todos");
+            // 待办总数写入 counts.todos 供离线归档判断当天是否有记录，
+            // 圆点只在仍有未完成待办时出现，历史全部完成的日子不再显示。
+            addMarker(markers, counts, PregnancyConstants.MARKER_TODO, todoCounts.get(date), "todos", pendingTodoCounts.get(date));
             addMarker(markers, counts, PregnancyConstants.MARKER_CHECKUP, checkupCounts.get(date), "checkups");
             addMarker(markers, counts, PregnancyConstants.MARKER_REPORT, reportCounts.get(date), "reports");
             summary.setMarkers(markers);
@@ -309,10 +313,24 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
      * @return 日期到数量的映射
      */
     private Map<LocalDate, Integer> toCountMap(List<Map<String, Object>> rows) {
+        return toCountMap(rows, "total");
+    }
+
+    /**
+     * 把统计结果按指定数值列转成日期索引
+     *
+     * <p>同一批行可能包含多个数值列（如待办的总数与未完成数），
+     * 日期列兼容记录的 {@code recordDate} 与待办的 {@code dueDate}。</p>
+     *
+     * @param rows      统计行
+     * @param valueKey  数值列名
+     * @return 日期到数量的映射
+     */
+    private Map<LocalDate, Integer> toCountMap(List<Map<String, Object>> rows, String valueKey) {
         Map<LocalDate, Integer> map = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             Object date = row.get("recordDate");
-            Object total = row.get("total");
+            Object total = row.get(valueKey);
             if (date == null) {
                 date = row.get("dueDate");
             }
@@ -336,11 +354,31 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
      */
     private void addMarker(List<String> markers, Map<String, Integer> counts,
                            String marker, Integer total, String key) {
-        if (total == null || total <= 0) {
+        addMarker(markers, counts, marker, total, key, total);
+    }
+
+    /**
+     * 追加标记与数量，并按另一数量决定是否显示标记
+     *
+     * <p>待办需要区分「当天有没有待办记录」与「是否还有未完成待办」：
+     * 总数写入数量映射供离线归档使用，标记只由未完成数决定。</p>
+     *
+     * @param markers     标记列表
+     * @param counts      数量映射
+     * @param marker      标记编码
+     * @param total       写入数量映射的数量
+     * @param key         数量键
+     * @param markerTotal 决定是否显示标记的数量
+     */
+    private void addMarker(List<String> markers, Map<String, Integer> counts,
+                           String marker, Integer total, String key, Integer markerTotal) {
+        if (total != null && total > 0) {
+            counts.put(key, total);
+        }
+        if (markerTotal == null || markerTotal <= 0) {
             return;
         }
         markers.add(marker);
-        counts.put(key, total);
     }
 
 }

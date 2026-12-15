@@ -389,8 +389,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by t.done asc, t.due_time asc, t.id asc
     </select>
 
+    <!-- 同一天一次查询给出全部可见待办数与未完成数：总数用于离线归档判断该日是否有记录，
+         未完成数只用于决定日历是否显示待办圆点。 -->
     <select id="countByDay" resultType="java.util.Map">
-        select t.due_date as dueDate, count(1) as total
+        select t.due_date as dueDate, count(1) as total,
+               sum(case when t.done = 0 then 1 else 0 end) as pendingTotal
         from preg_todo t
         where t.due_date &gt;= #{from}
           and t.due_date &lt;= #{to}

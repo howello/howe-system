@@ -40,10 +40,10 @@ public class CalendarMonthVO {
         @Schema(description = "孕日")
         private Integer gestationalDay;
 
-        @Schema(description = "标记（MEASUREMENT/CHECKUP/REPORT/TODO）")
+        @Schema(description = "标记（MEASUREMENT/CHECKUP/REPORT/TODO）；TODO 仅表示当天仍有未完成待办")
         private List<String> markers;
 
-        @Schema(description = "各类记录数量")
+        @Schema(description = "各类记录数量；todos 为当天全部可见待办数，含已完成")
         private Map<String, Integer> counts;
     }
 }

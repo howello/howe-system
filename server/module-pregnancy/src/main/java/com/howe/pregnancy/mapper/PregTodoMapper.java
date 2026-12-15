@@ -274,11 +274,13 @@ public interface PregTodoMapper {
     List<PregTodo> selectByDay(@Param("dueDate") LocalDate dueDate);
 
     /**
-     * 按日统计待办数量
+     * 按日统计可见待办总数与未完成数量
+     *
+     * <p>总数用于判断当天是否有待办记录（离线归档），未完成数用于决定日历是否显示待办圆点。</p>
      *
      * @param from 起始日期
      * @param to   结束日期
-     * @return 每行含 dueDate 与 total
+     * @return 每行含 dueDate、total 与 pendingTotal
      */
     List<Map<String, Object>> countByDay(@Param("from") LocalDate from, @Param("to") LocalDate to);
 
