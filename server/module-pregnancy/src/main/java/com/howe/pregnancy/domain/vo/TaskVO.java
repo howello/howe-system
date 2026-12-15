@@ -49,4 +49,16 @@ public class TaskVO {
 
     @Schema(description = "用户可见错误提示")
     private String message;
+
+    @Schema(description = "提醒标题（待办名称或规则名称）")
+    private String title;
+
+    @Schema(description = "计划发送时刻")
+    private String scheduledAt;
+
+    @Schema(description = "实际发送时刻")
+    private String sentAt;
+
+    @Schema(description = "记录创建时刻")
+    private String createdAt;
 }

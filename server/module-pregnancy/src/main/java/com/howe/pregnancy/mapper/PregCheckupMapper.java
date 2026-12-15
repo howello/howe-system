@@ -25,6 +25,9 @@ public interface PregCheckupMapper {
     /** 锁定缺预约待办的既有预约，与预约修改串行。 */
     List<PregCheckup> selectBookedWithoutTodoForUpdate();
 
+    /** 锁定缺少产检提醒待办的已预约产检。 */
+    List<PregCheckup> selectBookedForReminderSyncForUpdate();
+
     /**
      * 按主键查询
      *

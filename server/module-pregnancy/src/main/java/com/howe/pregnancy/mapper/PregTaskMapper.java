@@ -223,11 +223,12 @@ public interface PregTaskMapper {
     PregTask selectLatestByBusiness(@Param("kind") String kind, @Param("businessId") Long businessId);
 
     /**
-     * 查询最近一次提醒任务
+     * 查询最近的提醒任务
      *
-     * @return 任务，不存在返回 null
+     * @param limit 最多返回条数
+     * @return 提醒任务列表，按最新在前
      */
-    PregTask selectLatestReminder();
+    List<PregTask> selectReminderAttempts(@Param("limit") int limit);
 
     /**
      * 把到期的导出结果标记为过期（释放结果引用）

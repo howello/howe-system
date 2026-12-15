@@ -101,6 +101,12 @@ public final class PregnancyConstants {
     /** 普通一次性待办未选时刻时的默认时刻 */
     public static final String DEFAULT_TODO_TIME = "08:00";
 
+    /** 产检前一天提醒时刻 */
+    public static final String CHECKUP_REMINDER_BEFORE_TIME = "20:00";
+
+    /** 产检当天提醒时刻 */
+    public static final String CHECKUP_REMINDER_TODAY_TIME = "07:30";
+
     /** 任务类型：按孕期提醒规则周期发送 */
     public static final String TASK_RULE_REMINDER = "RULE_REMINDER";
 

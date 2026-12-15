@@ -83,6 +83,25 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by c.id for update
     </select>
 
+    <select id="selectBookedForReminderSyncForUpdate" resultMap="CheckupResult">
+        select <include refid="selectCheckupColumns"/>
+        from preg_checkup c
+        where c.del_flag = '0' and c.status = 'BOOKED' and c.appointment_date is not null
+          and c.appointment_date &gt;= curdate()
+          and (
+              (date_sub(c.appointment_date, interval 1 day) &gt;= curdate()
+                  and not exists (
+                      select 1 from preg_todo t
+                      where t.request_id = concat('preg-checkup-reminder-', c.id, '-BEFORE')
+                  ))
+              or not exists (
+                  select 1 from preg_todo t
+                  where t.request_id = concat('preg-checkup-reminder-', c.id, '-TODAY')
+              )
+          )
+        order by c.id for update
+    </select>
+
     <select id="selectBySeedKey" resultMap="CheckupResult">
         select <include refid="selectCheckupColumns"/>
         from preg_checkup c

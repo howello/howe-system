@@ -64,28 +64,10 @@ public interface IPregTaskService {
     void recoverExpiredTasks();
 
     /**
-     * 创建提醒任务（幂等）
+     * 查询最近的提醒发送记录
      *
-     * @param dedupKey       去重键
-     * @param businessId     产检 ID
-     * @param businessVersion 产检版本
-     * @param payloadJson    受控入参
-     * @param executeAt      计划执行时刻
+     * @param limit 最多返回条数
+     * @return 提醒任务摘要列表，按最新在前
      */
-    void scheduleReminder(String dedupKey, Long businessId, Integer businessVersion,
-                          String payloadJson, java.time.OffsetDateTime executeAt);
-
-    /**
-     * 取消某产检尚未发送的提醒
-     *
-     * @param checkupId 产检 ID
-     */
-    void cancelRemindersFor(Long checkupId);
-
-    /**
-     * 查询最近一次提醒任务
-     *
-     * @return 任务摘要，无记录返回 null
-     */
-    TaskVO latestReminder();
+    List<TaskVO> listReminders(int limit);
 }

@@ -184,6 +184,18 @@ create table preg_todo (
   key idx_preg_todo_pending (processed_at, due_date, due_time)
 ) engine=innodb auto_increment=1 comment = '孕期-待办';
 
+-- 每日记录提醒：复用普通周期待办，每天 18:10 提醒；用户可像其他待办一样编辑或停止。
+insert into preg_todo (title, due_date, due_time, repeat_daily, repeat_interval_days, note, done,
+    request_id, version, create_by, create_time)
+select '每日记录提醒',
+       case when curtime() >= '18:10:00' then date_add(curdate(), interval 1 day) else curdate() end,
+       '18:10:00', 1, 1, '记录今天的孕期记录', 0, 'preg-daily-record-seed-v1', 1, 'system', now(3)
+from dual
+where not exists (select 1 from preg_todo where request_id = 'preg-daily-record-seed-v1');
+update preg_todo
+set series_id = id, occurrence_no = 1, reminder_group_id = id
+where request_id = 'preg-daily-record-seed-v1' and series_id is null;
+
 -- ----------------------------
 -- 7、待产包清单
 -- ----------------------------
@@ -359,18 +371,6 @@ create table preg_reminder_rule (
 ) engine=innodb auto_increment=1 comment = '孕期-提醒规则';
 
 -- 规则种子：编码与默认值来自 PregnancyReminderRule 枚举，表中缺少的规则运行时回落到默认值。
-insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
-select 'CHECKUP_BEFORE', 1, '20:00', 1, null, 1, 'admin', sysdate() from dual
-where not exists (select 1 from preg_reminder_rule where rule_code = 'CHECKUP_BEFORE' and del_flag = '0');
-insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
-select 'CHECKUP_TODAY', 1, '07:30', 0, null, 1, 'admin', sysdate() from dual
-where not exists (select 1 from preg_reminder_rule where rule_code = 'CHECKUP_TODAY' and del_flag = '0');
-insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
-select 'DAILY_RECORD', 0, '21:00', 0, null, 1, 'admin', sysdate() from dual
-where not exists (select 1 from preg_reminder_rule where rule_code = 'DAILY_RECORD' and del_flag = '0');
-insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
-select 'BAG_WEEKLY', 0, '10:00', 0, 0, 1, 'admin', sysdate() from dual
-where not exists (select 1 from preg_reminder_rule where rule_code = 'BAG_WEEKLY' and del_flag = '0');
 insert into preg_reminder_rule (rule_code, enabled, remind_time, days_before, weekday, rule_version, create_by, create_time)
 select 'DAILY_GROWTH', 1, '09:00', null, null, 1, 'admin', sysdate() from dual
 where not exists (select 1 from preg_reminder_rule where rule_code = 'DAILY_GROWTH' and del_flag = '0');

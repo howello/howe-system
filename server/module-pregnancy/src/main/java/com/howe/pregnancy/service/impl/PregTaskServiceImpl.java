@@ -12,13 +12,11 @@ import com.howe.common.notify.wecom.WeComTextUtils;
 import com.howe.common.utils.ConfigUtils;
 import com.howe.pregnancy.constant.PregnancyConstants;
 import com.howe.pregnancy.domain.PregBagItem;
-import com.howe.pregnancy.domain.PregCheckup;
 import com.howe.pregnancy.domain.PregTask;
 import com.howe.pregnancy.domain.PregTodo;
 import com.howe.pregnancy.domain.vo.GrowthVO;
 import com.howe.pregnancy.domain.vo.TaskVO;
 import com.howe.pregnancy.mapper.PregBagMapper;
-import com.howe.pregnancy.mapper.PregCheckupMapper;
 import com.howe.pregnancy.mapper.PregTaskMapper;
 import com.howe.pregnancy.mapper.PregTodoMapper;
 import com.howe.pregnancy.service.IPregTaskService;
@@ -83,8 +81,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
 
     private final PregBagMapper bagMapper;
 
-    private final PregCheckupMapper checkupMapper;
-
     private final PregTodoMapper todoMapper;
 
     private final com.howe.pregnancy.service.IPregTodoService todoService;
@@ -108,7 +104,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
      *
      * @param taskMapper   任务数据层
      * @param bagMapper    待产包数据层
-     * @param checkupMapper 产检数据层
      * @param todoMapper 待办数据层
      * @param todoService 待办服务
      * @param accessGuard  访问守卫
@@ -119,7 +114,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
      */
     public PregTaskServiceImpl(PregTaskMapper taskMapper,
                                PregBagMapper bagMapper,
-                               PregCheckupMapper checkupMapper,
                                PregTodoMapper todoMapper,
                                com.howe.pregnancy.service.IPregTodoService todoService,
                                PregnancyAccessGuard accessGuard,
@@ -129,7 +123,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
                                @Qualifier("pregnancyTaskExecutor") Executor executor) {
         this.taskMapper = taskMapper;
         this.bagMapper = bagMapper;
-        this.checkupMapper = checkupMapper;
         this.todoMapper = todoMapper;
         this.todoService = todoService;
         this.accessGuard = accessGuard;
@@ -357,51 +350,10 @@ public class PregTaskServiceImpl implements IPregTaskService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void scheduleReminder(String dedupKey, Long businessId, Integer businessVersion,
-                                 String payloadJson, OffsetDateTime executeAt) {
-        PregTask existing = taskMapper.selectByDedupKey(dedupKey);
-        if (existing != null) {
-            // 已发送、运行中或结果不明的发生标识保留发送保护
-            if (PregnancyConstants.TASK_SUCCEEDED.equals(existing.getStatus())
-                    || PregnancyConstants.TASK_RUNNING.equals(existing.getStatus())
-                    || PregnancyConstants.TASK_UNKNOWN.equals(existing.getStatus())) {
-                return;
-            }
-            if (PregnancyConstants.TASK_PENDING.equals(existing.getStatus())
-                    || PregnancyConstants.TASK_RETRY_WAIT.equals(existing.getStatus())) {
-                taskMapper.reschedulePending(existing.getId(), businessVersion, payloadJson,
-                        executeAt.toLocalDateTime());
-            }
-            return;
-        }
-        PregTask task = new PregTask();
-        task.setKind(PregnancyConstants.TASK_REMINDER);
-        task.setBusinessId(businessId);
-        task.setBusinessVersion(businessVersion);
-        task.setRequesterUserId(null);
-        task.setDedupKey(dedupKey);
-        task.setPayloadJson(payloadJson);
-        task.setStageJson("{}");
-        task.setStatus(PregnancyConstants.TASK_PENDING);
-        task.setAttempt(0);
-        task.setMaxAttempts(PregnancyConfig.taskMaxAttempts());
-        task.setNextRunAt(executeAt);
-        taskMapper.insert(task);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void cancelRemindersFor(Long checkupId) {
-        taskMapper.cancelByBusiness(PregnancyConstants.TASK_REMINDER, checkupId,
-                PregnancyTimeUtils.now().toLocalDateTime());
-    }
-
-    @Override
-    public TaskVO latestReminder() {
+    public List<TaskVO> listReminders(int limit) {
         accessGuard.requireManager();
-        PregTask task = taskMapper.selectLatestReminder();
-        return task == null ? null : toVO(task);
+        int size = Math.max(1, Math.min(limit, 50));
+        return taskMapper.selectReminderAttempts(size).stream().map(this::toVO).toList();
     }
 
     /**
@@ -419,7 +371,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
         try {
             switch (task.getKind()) {
                 case PregnancyConstants.TASK_ITEM_CONTENT -> runItemContent(task, leaseToken);
-                case PregnancyConstants.TASK_REMINDER -> runReminder(task, leaseToken);
+                case PregnancyConstants.TASK_REMINDER -> finishSkipped(task, leaseToken, "REMINDER_REMOVED");
                 case PregnancyConstants.TASK_TODO_REMINDER -> runTodoReminder(task, leaseToken);
                 case PregnancyConstants.TASK_RULE_REMINDER -> runRuleReminder(task, leaseToken);
                 case PregnancyConstants.TASK_EXPORT -> runExport(task, leaseToken);
@@ -516,46 +468,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
         }
         taskMapper.complete(task.getId(), leaseToken, PregnancyConstants.TASK_SUCCEEDED,
                 stage.toJSONString(), null, null, null, PregnancyTimeUtils.now().toLocalDateTime());
-    }
-
-    /**
-     * 执行提醒任务
-     *
-     * <p>发送前核对业务版本与预约状态；晚到超过窗口记 SKIPPED；结果不明转 UNKNOWN。</p>
-     *
-     * @param task       任务
-     * @param leaseToken 租约令牌
-     */
-    private void runReminder(PregTask task, String leaseToken) {
-        String code = parseObject(task.getPayloadJson()).getString("rule");
-        boolean appointmentRule = PregnancyReminderRule.CHECKUP_BEFORE.name().equals(code)
-                || PregnancyReminderRule.CHECKUP_TODAY.name().equals(code);
-        if (code != null && (!appointmentRule
-                || !PregnancyReminderRule.valueOf(code).resolve(PregnancyReminderRule.readSettings()).enabled())) {
-            finishSkipped(task, leaseToken, "CHECKUP_RULE_INACTIVE");
-            return;
-        }
-        PregCheckup checkup = checkupMapper.selectById(task.getBusinessId());
-        if (checkup == null) {
-            finishSkipped(task, leaseToken, "CHECKUP_MISSING");
-            return;
-        }
-        if (!PregnancyConstants.CHECKUP_BOOKED.equals(checkup.getStatus())
-                && !PregnancyConstants.CHECKUP_PLANNED.equals(checkup.getStatus())) {
-            finishSkipped(task, leaseToken, "CHECKUP_INACTIVE");
-            return;
-        }
-        if (task.getBusinessVersion() != null && !task.getBusinessVersion().equals(checkup.getVersion())) {
-            finishSkipped(task, leaseToken, "CHECKUP_VERSION_CHANGED");
-            return;
-        }
-        OffsetDateTime now = PregnancyTimeUtils.now();
-        if (task.getNextRunAt() != null
-                && task.getNextRunAt().plusMinutes(PregnancyConfig.reminderLateMinutes()).isBefore(now)) {
-            finishSkipped(task, leaseToken, "REMINDER_LATE");
-            return;
-        }
-        sendReminder(task, leaseToken, buildReminderText(checkup), now);
     }
 
     /**
@@ -939,41 +851,6 @@ public class PregTaskServiceImpl implements IPregTaskService {
     }
 
     /**
-     * 组装提醒文案
-     *
-     * @param checkup 产检
-     * @return 文案
-     */
-    private String buildReminderText(PregCheckup checkup) {
-        StringBuilder builder = new StringBuilder("【孕期待产提醒】\n");
-        builder.append(checkup.getTitle());
-        if (checkup.getAppointmentDate() != null) {
-            builder.append("\n预约日期：").append(PregnancyTimeUtils.formatDate(checkup.getAppointmentDate()));
-            if (checkup.getAppointmentTime() != null) {
-                builder.append(" ").append(checkup.getAppointmentTime());
-            }
-        }
-        if (checkup.getHospital() != null) {
-            builder.append("\n医院：").append(checkup.getHospital());
-        }
-        if (checkup.getLocation() != null) {
-            builder.append("\n地点：").append(checkup.getLocation());
-        }
-        List<com.howe.pregnancy.domain.PregCheckupDetail> preparations =
-                checkupMapper.selectDetails(checkup.getId());
-        List<String> pending = preparations.stream()
-                .filter(item -> PregnancyConstants.DETAIL_PREPARATION.equals(item.getType()))
-                .filter(item -> item.getDone() == null || !item.getDone())
-                .map(com.howe.pregnancy.domain.PregCheckupDetail::getTitle)
-                .toList();
-        if (!pending.isEmpty()) {
-            builder.append("\n待准备：").append(String.join("、", pending));
-        }
-        builder.append("\n请登录「宝宝」查看详情。");
-        return builder.toString();
-    }
-
-    /**
      * 判断 AI 是否可用
      *
      * @return 可用返回 true
@@ -1043,10 +920,16 @@ public class PregTaskServiceImpl implements IPregTaskService {
         vo.setAttempt(task.getAttempt());
         vo.setNextRetryAt(PregnancyTimeUtils.formatOffset(task.getNextRunAt() == null
                 ? null : task.getNextRunAt().toInstant()));
+        vo.setScheduledAt(vo.getNextRetryAt());
+        vo.setSentAt(PregnancyTimeUtils.formatOffset(task.getSentAt() == null
+                ? null : task.getSentAt().toInstant()));
+        vo.setCreatedAt(task.getCreateTime() == null ? null
+                : PregnancyTimeUtils.formatOffset(task.getCreateTime().toInstant()));
         vo.setResultRef(task.getResultRef());
         vo.setExpiresAt(PregnancyTimeUtils.formatOffset(task.getExpiresAt() == null
                 ? null : task.getExpiresAt().toInstant()));
         vo.setErrorCode(task.getErrorCode());
+        vo.setTitle(resolveReminderTitle(task));
         JSONObject stage = parseObject(task.getStageJson());
         vo.setStage(stage.getString("stage"));
         vo.setText(stage.getString("text"));
@@ -1057,6 +940,33 @@ public class PregTaskServiceImpl implements IPregTaskService {
             vo.setMessage("发送结果不明，请勿重复提交");
         }
         return vo;
+    }
+
+    /**
+     * 解析提醒任务标题
+     *
+     * @param task 任务
+     * @return 可读标题
+     */
+    private String resolveReminderTitle(PregTask task) {
+        if (PregnancyConstants.TASK_TODO_REMINDER.equals(task.getKind()) && task.getBusinessId() != null) {
+            PregTodo todo = todoMapper.selectAnyById(task.getBusinessId());
+            if (todo != null && todo.getTitle() != null) {
+                return todo.getTitle();
+            }
+            return "待办提醒";
+        }
+        if (PregnancyConstants.TASK_RULE_REMINDER.equals(task.getKind())) {
+            String rule = parseObject(task.getPayloadJson()).getString("rule");
+            if (PregnancyReminderRule.DAILY_GROWTH.name().equals(rule)) {
+                return PregnancyReminderRule.DAILY_GROWTH.getLabel();
+            }
+            if (PregnancyReminderRule.WEEKLY_GROWTH.name().equals(rule)) {
+                return PregnancyReminderRule.WEEKLY_GROWTH.getLabel();
+            }
+            return "孕期规则提醒";
+        }
+        return "产检提醒";
     }
 
     /**

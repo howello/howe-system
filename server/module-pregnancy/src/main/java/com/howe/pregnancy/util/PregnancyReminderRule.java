@@ -25,14 +25,6 @@ import java.util.Map;
 @RequiredArgsConstructor
 public enum PregnancyReminderRule {
 
-    /** 产检提前提醒 */
-    CHECKUP_BEFORE("产检提前提醒", true, "20:00", 1, null),
-    /** 产检当日提醒 */
-    CHECKUP_TODAY("产检当日提醒", true, "07:30", 0, null),
-    /** 每日记录提醒 */
-    DAILY_RECORD("每日记录提醒", false, "21:00", 0, null),
-    /** 待产包周提醒 */
-    BAG_WEEKLY("待产包周提醒", false, "10:00", 0, 0),
     /** 每日变化推送 */
     DAILY_GROWTH("每日变化推送", true, "09:00", null, null),
     /** 孕周变化推送 */
@@ -58,6 +50,12 @@ public enum PregnancyReminderRule {
             List<PregReminderRuleEntity> rows =
                     SpringUtils.getBean(PregReminderRuleMapper.class).selectAll();
             for (PregReminderRuleEntity row : rows) {
+                try {
+                    valueOf(row.getRuleCode());
+                } catch (RuntimeException e) {
+                    // 已移除规则的旧行不再参与运行时排程。
+                    continue;
+                }
                 result.put(row.getRuleCode(), toSetting(row));
             }
         } catch (RuntimeException e) {

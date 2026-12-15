@@ -25,8 +25,8 @@ import java.util.Map;
  * 提醒规则服务实现
  *
  * <p>规则存放在 {@code preg_reminder_rule}（一行一条），整体保存时以表级
- * {@code rule_version} 做乐观锁。默认值：产检提前 1 天 20:00、当日 07:30；
- * 每日记录 21:00 默认关闭；待产包每周日 10:00 默认关闭。</p>
+ * {@code rule_version} 做乐观锁。当前只保留每日变化与孕周变化两条周期推送规则，
+ * 产检提醒与每日记录提醒改由待办链路维护。</p>
  *
  * @author howe
  */
@@ -53,7 +53,7 @@ public class PregReminderServiceImpl implements IPregReminderService {
         result.put("reminderVersion", currentVersion());
         result.put("rules", ruleViews(stored));
         result.put("channel", channelState());
-        TaskVO latest = taskService.latestReminder();
+        TaskVO latest = taskService.listReminders(1).stream().findFirst().orElse(null);
         result.put("latest", latest);
         return result;
     }
@@ -131,6 +131,11 @@ public class PregReminderServiceImpl implements IPregReminderService {
         taskMapper.updateStatus(task.getId(), PregnancyConstants.TASK_PENDING, null,
                 PregnancyTimeUtils.now().toLocalDateTime());
         return taskService.getTask(taskId);
+    }
+
+    @Override
+    public java.util.List<TaskVO> listAttempts(int limit) {
+        return taskService.listReminders(limit);
     }
 
     /**

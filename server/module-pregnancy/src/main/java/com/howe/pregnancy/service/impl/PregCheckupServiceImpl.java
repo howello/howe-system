@@ -6,6 +6,7 @@ import com.howe.pregnancy.constant.PregnancyConstants;
 import com.howe.pregnancy.domain.PregCheckup;
 import com.howe.pregnancy.domain.PregCheckupDetail;
 import com.howe.pregnancy.domain.PregReport;
+import com.howe.pregnancy.domain.PregTodo;
 import com.howe.pregnancy.domain.dto.CheckupAppointmentBody;
 import com.howe.pregnancy.domain.dto.CheckupSaveBody;
 import com.howe.pregnancy.domain.dto.CheckupStateBody;
@@ -20,7 +21,6 @@ import com.howe.pregnancy.util.GestationUtils;
 import com.howe.pregnancy.util.PregnancyAccessGuard;
 import com.howe.pregnancy.util.PregnancyConfig;
 import com.howe.pregnancy.util.PregnancyException;
-import com.howe.pregnancy.util.PregnancyReminderRule;
 import com.howe.pregnancy.util.PregnancySeedProvider;
 import com.howe.pregnancy.util.PregnancyTimeUtils;
 import com.howe.pregnancy.util.RequestHashUtils;
@@ -126,8 +126,8 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         PregCheckup saved = checkupMapper.selectById(checkup.getId());
         if (appointmentDate != null) {
             syncAppointmentTodo(saved);
+            syncCheckupReminders(saved);
         }
-        scheduleReminders(saved);
         return toVO(saved, true);
     }
 
@@ -183,6 +183,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
         PregCheckup saved = checkupMapper.selectById(id);
         syncAppointmentTodo(saved);
+        syncCheckupReminders(saved);
         return toVO(saved, true);
     }
 
@@ -194,7 +195,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         requireVersion(version);
         replaceDetail(id, PregnancyConstants.DETAIL_ITEM, items);
         bumpVersion(id, version);
-        return toVO(checkupMapper.selectById(id), true);
+        PregCheckup saved = checkupMapper.selectById(id);
+        syncCheckupReminders(saved);
+        return toVO(saved, true);
     }
 
     @Override
@@ -206,7 +209,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         requireVersion(version);
         replaceDetail(id, PregnancyConstants.DETAIL_PREPARATION, preparations);
         bumpVersion(id, version);
-        return toVO(checkupMapper.selectById(id), true);
+        PregCheckup saved = checkupMapper.selectById(id);
+        syncCheckupReminders(saved);
+        return toVO(saved, true);
     }
 
     @Override
@@ -222,7 +227,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
         checkupMapper.updatePreparationDone(prepId, Boolean.TRUE.equals(done), accessGuard.currentUserId());
         bumpVersion(id, version);
-        return toVO(checkupMapper.selectById(id), true);
+        PregCheckup saved = checkupMapper.selectById(id);
+        syncCheckupReminders(saved);
+        return toVO(saved, true);
     }
 
     @Override
@@ -255,7 +262,7 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
         PregCheckup saved = checkupMapper.selectById(id);
         syncAppointmentTodo(saved);
-        scheduleReminders(saved);
+        syncCheckupReminders(saved);
         return toVO(saved, true);
     }
 
@@ -278,10 +285,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         if (checkupMapper.update(checkup) == 0) {
             throw PregnancyException.versionConflict();
         }
-        // 撤销预约后不再发送预约提醒
-        taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
         syncAppointmentTodo(saved);
+        syncCheckupReminders(saved);
         return toVO(saved, true);
     }
 
@@ -305,10 +311,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         if (checkupMapper.update(checkup) == 0) {
             throw PregnancyException.versionConflict();
         }
-        // 完成后取消不再需要的提醒
-        taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
         syncAppointmentTodo(saved);
+        syncCheckupReminders(saved);
         return toVO(saved, true);
     }
 
@@ -353,10 +358,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         if (checkupMapper.update(checkup) == 0) {
             throw PregnancyException.versionConflict();
         }
-        // 取消整次计划不删除报告与费用，但不再发送提醒
-        taskService.cancelRemindersFor(id);
         PregCheckup saved = checkupMapper.selectById(id);
         syncAppointmentTodo(saved);
+        syncCheckupReminders(saved);
         return toVO(saved, true);
     }
 
@@ -375,7 +379,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
         reportMapper.detachCheckup(id);
         todoMapper.hideAppointmentTodo(id);
-        taskService.cancelRemindersFor(id);
+        for (CheckupReminderType type : CheckupReminderType.values()) {
+            hideSystemReminder(type.requestId(id));
+        }
     }
 
     @Override
@@ -478,40 +484,17 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
     }
 
     /**
-     * 按当前规则安排预约提醒
-     *
-     * <p>规则来自孕期管理员维护的配置；未启用或未配置时刻时不排程。
-     * 同一产检同一发送时刻合并为一条消息，去重键不含规则版本。</p>
-     *
-     * @param checkup 产检
+     * 补齐旧版本已保存的实际预约与产检提醒待办，跳过已有和用户删除的待办。
      */
-    private void scheduleReminders(PregCheckup checkup) {
-        if (checkup.getAppointmentDate() == null) return;
-        try {
-            var settings = PregnancyReminderRule.readSettings();
-            for (PregnancyReminderRule rule : List.of(PregnancyReminderRule.CHECKUP_BEFORE, PregnancyReminderRule.CHECKUP_TODAY)) {
-                var setting = rule.resolve(settings);
-                if (!setting.enabled()) continue;
-                int advance = rule == PregnancyReminderRule.CHECKUP_BEFORE ? Math.max(0, setting.daysBefore()) : 0;
-                LocalDate target = checkup.getAppointmentDate().minusDays(advance);
-                var executeAt = target.atTime(setting.time()).atZone(PregnancyTimeUtils.businessZone()).toOffsetDateTime();
-                if (executeAt.plusMinutes(PregnancyConfig.reminderLateMinutes()).isBefore(PregnancyTimeUtils.now())) continue;
-                String dedupKey = "REMINDER:" + checkup.getId() + ":" + target + ":" + setting.time();
-                taskService.scheduleReminder(dedupKey, checkup.getId(), checkup.getVersion(),
-                        new com.alibaba.fastjson2.JSONObject(java.util.Map.of("rule", rule.name())).toJSONString(), executeAt);
-            }
-        } catch (RuntimeException e) {
-            log.warn("安排产检提醒失败：checkupId={}", checkup.getId(), e);
-        }
-    }
-
-    /** 补齐旧版本已保存的实际预约，跳过已有待办和已删除的待办。 */
     @Override
     @Scheduled(initialDelay = 30_000L, fixedDelay = 300_000L)
     @Transactional(rollbackFor = Exception.class)
     public void reconcileAppointmentTodos() {
         for (PregCheckup checkup : checkupMapper.selectBookedWithoutTodoForUpdate()) {
             syncAppointmentTodo(checkup);
+        }
+        for (PregCheckup checkup : checkupMapper.selectBookedForReminderSyncForUpdate()) {
+            syncCheckupReminders(checkup);
         }
     }
 
@@ -535,6 +518,128 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         }
         todoMapper.updateAppointmentTodo(existing.getId(), checkup.getTitle(), date, time,
                 moved || "3".equals(existing.getDelFlag()));
+    }
+
+    /**
+     * 按预约日期创建并同步前一天与当天两条普通待办提醒
+     *
+     * <p>两条提醒使用固定请求标识关联产检，不占用预约待办唯一的 checkup_id 槽位；
+     * 改期时原地更新日期并重置完成状态，取消预约、完成、取消计划与删除时隐藏并取消待发提醒。</p>
+     *
+     * @param checkup 产检
+     */
+    private void syncCheckupReminders(PregCheckup checkup) {
+        LocalDate appointmentDate = checkup.getAppointmentDate();
+        LocalDate today = PregnancyTimeUtils.businessToday();
+        List<PregCheckupDetail> details = checkupMapper.selectDetails(checkup.getId());
+        List<String> pending = details.stream()
+                .filter(item -> PregnancyConstants.DETAIL_PREPARATION.equals(item.getType()))
+                .filter(item -> item.getDone() == null || !item.getDone())
+                .map(PregCheckupDetail::getTitle)
+                .toList();
+        boolean active = PregnancyConstants.CHECKUP_BOOKED.equals(checkup.getStatus()) && appointmentDate != null;
+        for (CheckupReminderType type : CheckupReminderType.values()) {
+            String requestId = type.requestId(checkup.getId());
+            if (!active) {
+                hideSystemReminder(requestId);
+                continue;
+            }
+            LocalDate dueDate = type == CheckupReminderType.BEFORE ? appointmentDate.minusDays(1) : appointmentDate;
+            if (dueDate.isBefore(today)) {
+                hideSystemReminder(requestId);
+                continue;
+            }
+            String title = "产检提醒 · " + checkup.getTitle()
+                    + (type == CheckupReminderType.BEFORE ? "（前一天）" : "（当天）");
+            String note = buildCheckupReminderNote(checkup, type, pending);
+            PregTodo existing = todoMapper.selectByRequestForUpdate(requestId);
+            if (existing == null) {
+                todoMapper.insertSystemReminder(requestId, title, dueDate, type.time(), note);
+                continue;
+            }
+            boolean moved = !dueDate.equals(existing.getDueDate()) || !type.time().equals(existing.getDueTime());
+            if ("2".equals(existing.getDelFlag()) && !moved) {
+                continue;
+            }
+            boolean resetDone = moved || "3".equals(existing.getDelFlag());
+            int updated = todoMapper.updateSystemReminder(existing.getId(), title, dueDate, type.time(), note, resetDone);
+            if (updated > 0 && resetDone) {
+                // 改期或重新显示后旧待发提醒作废，由到点扫描按新日期重新入队。
+                taskService.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, existing.getId());
+            }
+        }
+    }
+
+    /**
+     * 隐藏一条系统提醒待办并取消未发送提醒
+     *
+     * @param requestId 请求标识
+     */
+    private void hideSystemReminder(String requestId) {
+        PregTodo existing = todoMapper.selectByRequestForUpdate(requestId);
+        if (existing == null) {
+            return;
+        }
+        if (todoMapper.hideByRequestId(requestId) > 0) {
+            taskService.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, existing.getId());
+        }
+    }
+
+    /**
+     * 组装产检提醒待办备注
+     *
+     * @param checkup 产检
+     * @param type    提醒类型
+     * @param pending 待准备事项
+     * @return 备注
+     */
+    private String buildCheckupReminderNote(PregCheckup checkup, CheckupReminderType type, List<String> pending) {
+        StringBuilder note = new StringBuilder(type == CheckupReminderType.BEFORE ? "明天" : "今天");
+        if (checkup.getAppointmentDate() != null) {
+            note.append(" ").append(PregnancyTimeUtils.formatDate(checkup.getAppointmentDate()));
+        }
+        if (checkup.getAppointmentTime() != null) {
+            String text = checkup.getAppointmentTime().toString();
+            note.append(" ").append(text, 0, Math.min(5, text.length()));
+        }
+        if (checkup.getHospital() != null && !checkup.getHospital().isBlank()) {
+            note.append(" · ").append(checkup.getHospital());
+        }
+        if (checkup.getLocation() != null && !checkup.getLocation().isBlank()) {
+            note.append(" · ").append(checkup.getLocation());
+        }
+        if (!pending.isEmpty()) {
+            note.append("；待准备：").append(String.join("、", pending));
+        }
+        return note.length() > 2000 ? note.substring(0, 2000) : note.toString();
+    }
+
+    /**
+     * 产检提醒类型：前一天与当天
+     */
+    private enum CheckupReminderType {
+        BEFORE("BEFORE", LocalTime.parse(PregnancyConstants.CHECKUP_REMINDER_BEFORE_TIME)),
+        TODAY("TODAY", LocalTime.parse(PregnancyConstants.CHECKUP_REMINDER_TODAY_TIME));
+
+        private final String code;
+        private final LocalTime time;
+
+        CheckupReminderType(String code, LocalTime time) {
+            this.code = code;
+            this.time = time;
+        }
+
+        String code() {
+            return code;
+        }
+
+        LocalTime time() {
+            return time;
+        }
+
+        String requestId(Long checkupId) {
+            return "preg-checkup-reminder-" + checkupId + "-" + code;
+        }
     }
 
     /**

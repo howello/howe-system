@@ -215,9 +215,22 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         for update
     </select>
 
+    <select id="selectByRequestForUpdate" resultMap="TodoResult">
+        select <include refid="selectTodoColumns"/>
+        from preg_todo t
+        where t.request_id = #{requestId}
+        for update
+    </select>
+
     <insert id="insertAppointmentTodo">
         insert into preg_todo (title, due_date, due_time, checkup_id, create_by, create_time)
         values (left(concat('产检预约 · ', #{title}), 200), #{date}, #{time}, #{checkupId}, 'system', now(3))
+    </insert>
+
+    <insert id="insertSystemReminder">
+        insert into preg_todo (title, due_date, due_time, repeat_daily, repeat_interval_days,
+            note, done, request_id, version, create_by, create_time)
+        values (left(#{title}, 200), #{date}, #{time}, 0, 1, #{note}, 0, #{requestId}, 1, 'system', now(3))
     </insert>
 
     <update id="updateAppointmentTodo">
@@ -225,6 +238,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             due_date = #{date}, due_time = #{time}, del_flag = '0',
             <if test="resetDone">
                 done = 0, done_at = null, done_by = null,
+                processed_at = null,
             </if>
             <if test="time == null">
                 repeat_daily = 0,
@@ -234,9 +248,25 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             or binary title != binary left(concat('产检预约 · ', #{title}), 200))
     </update>
 
+    <update id="updateSystemReminder">
+        update preg_todo set title = left(#{title}, 200), due_date = #{date}, due_time = #{time}, note = #{note},
+            del_flag = '0',
+            <if test="resetDone">
+                done = 0, done_at = null, done_by = null, processed_at = null,
+            </if>
+            version = version + 1, update_time = now(3)
+        where id = #{id} and (del_flag != '0' or due_date != #{date} or not (due_time &lt;=> #{time})
+            or binary title != binary left(#{title}, 200) or not (note &lt;=> #{note}))
+    </update>
+
     <update id="hideAppointmentTodo">
         update preg_todo set del_flag = '3', version = version + 1, update_time = now(3)
         where checkup_id = #{checkupId} and checkup_occurrence_date is null and del_flag = '0'
+    </update>
+
+    <update id="hideByRequestId">
+        update preg_todo set del_flag = '3', version = version + 1, update_time = now(3)
+        where request_id = #{requestId} and del_flag = '0'
     </update>
 
     <update id="update" parameterType="com.howe.pregnancy.domain.PregTodo">

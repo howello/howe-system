@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -65,6 +66,18 @@ public class PregReminderController extends BaseController {
                         item.getDaysBefore(), item.getWeekday())).toList();
         return success(reminderService.updateRules(
                 new IPregReminderService.ReminderRulesBody(body.getReminderVersion(), items)));
+    }
+
+    /**
+     * 查询最近提醒发送记录
+     *
+     * @param limit 最多返回条数
+     * @return 提醒发送列表
+     */
+    @Operation(summary = "查询最近提醒发送", description = "返回最近提醒任务列表，按最新在前")
+    @GetMapping("/reminder-attempts")
+    public AjaxResult listAttempts(@RequestParam(value = "limit", defaultValue = "20") int limit) {
+        return success(reminderService.listAttempts(limit));
     }
 
     /**

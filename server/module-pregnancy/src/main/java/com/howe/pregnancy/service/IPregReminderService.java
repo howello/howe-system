@@ -36,6 +36,14 @@ public interface IPregReminderService {
     com.howe.pregnancy.domain.vo.TaskVO retryAttempt(Long taskId);
 
     /**
+     * 查询最近提醒发送记录
+     *
+     * @param limit 最多返回条数
+     * @return 提醒任务摘要列表
+     */
+    java.util.List<com.howe.pregnancy.domain.vo.TaskVO> listAttempts(int limit);
+
+    /**
      * 提醒规则请求体
      *
      * @param reminderVersion 版本

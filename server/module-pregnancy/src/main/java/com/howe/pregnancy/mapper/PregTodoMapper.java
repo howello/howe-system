@@ -89,17 +89,33 @@ public interface PregTodoMapper {
     /** 锁定预约待办，含隐藏及用户删除的记录。 */
     PregTodo selectAppointmentTodoForUpdate(@Param("checkupId") Long checkupId);
 
+    /** 按请求标识锁定系统提醒待办（含隐藏记录）。 */
+    PregTodo selectByRequestForUpdate(@Param("requestId") String requestId);
+
     /** 为实际预约创建待办。 */
     int insertAppointmentTodo(@Param("checkupId") Long checkupId, @Param("title") String title,
                               @Param("date") LocalDate date, @Param("time") LocalTime time);
+
+    /** 为预约产检创建前一天/当天的待办提醒。 */
+    int insertSystemReminder(@Param("requestId") String requestId, @Param("title") String title,
+                             @Param("date") LocalDate date, @Param("time") LocalTime time,
+                             @Param("note") String note);
 
     /** 同步实际预约的标题和时刻，改期时重置完成状态。 */
     int updateAppointmentTodo(@Param("id") Long id, @Param("title") String title,
                               @Param("date") LocalDate date, @Param("time") LocalTime time,
                               @Param("resetDone") boolean resetDone);
 
+    /** 同步预约产检的待办提醒内容与日期。 */
+    int updateSystemReminder(@Param("id") Long id, @Param("title") String title,
+                             @Param("date") LocalDate date, @Param("time") LocalTime time,
+                             @Param("note") String note, @Param("resetDone") boolean resetDone);
+
     /** 预约结束或撤销时隐藏关联待办。 */
     int hideAppointmentTodo(@Param("checkupId") Long checkupId);
+
+    /** 按请求标识隐藏已废弃的系统提醒待办。 */
+    int hideByRequestId(@Param("requestId") String requestId);
 
     /**
      * 按版本更新
