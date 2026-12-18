@@ -1,10 +1,10 @@
 -- ============================================================
 -- pregnancy.sql — 孕期助手模块脚本（module-pregnancy）
 --
--- 目标模型：单家庭、单次孕期、12 张业务表。
+-- 目标模型：单家庭、单次孕期、11 张业务表。
 -- 用户、角色与授权关系使用现有系统表（sys_user / sys_role / sys_user_role）。
 --
--- 12 张表：
+-- 11 张表：
 --   preg_measurement     固定指标测量（一行存主值、次值与受控补充字段）
 --   preg_checkup         产检计划（建议窗口、预约、完成与状态）
 --   preg_checkup_detail  产检详情（项目 ITEM / 准备事项 PREPARATION）
@@ -381,7 +381,8 @@ where not exists (select 1 from preg_reminder_rule where rule_code = 'WEEKLY_GRO
 
 -- ----------------------------
 -- 13、孕期角色
--- ----------------------------insert into sys_role (role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly,
+-- ----------------------------
+insert into sys_role (role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly,
                       status, del_flag, create_by, create_time, remark)
 select '孕期管理员', 'pregnancy_manager', 20, '1', 1, 1, '0', '0', 'admin', sysdate(),
        '孕期业务全部权限，可管理提醒规则与查看最近发送结果'
@@ -398,9 +399,9 @@ where u.user_name = 'admin' and u.del_flag = '0'
 -- ----------------------------
 -- 14、参数种子
 -- ----------------------------
-insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark)
+insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
 select '孕期-末次月经', 'pregnancy.lastMenstrualPeriod', '', 'N', '孕期', 'admin', sysdate(),
-       '填写末次月经第一天，格式 YYYY-MM-DD。37 周足月，40 周预产期'
+       '填写末次月经第一天，格式 YYYY-MM-DD。37 周足月，40 周预产期', 'N'
 from dual
 where not exists (select 1 from sys_config where config_key = 'pregnancy.lastMenstrualPeriod');
 
@@ -428,8 +429,8 @@ select '宝宝 App 发布令牌', 'pregnancy.app.publishToken', '', 'N', '孕期
 from dual
 where not exists (select 1 from sys_config where config_key = 'pregnancy.app.publishToken');
 
-insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark)
+insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
 select '孕期-商品页解析域名', 'pregnancy.bag.productHosts', '', 'N', '孕期', 'admin', sysdate(),
-       '允许自动解析的商品页面域名，逗号分隔；留空只保存链接不抓取'
+       '允许自动解析的商品页面域名，逗号分隔；留空只保存链接不抓取', 'N'
 from dual
 where not exists (select 1 from sys_config where config_key = 'pregnancy.bag.productHosts');
