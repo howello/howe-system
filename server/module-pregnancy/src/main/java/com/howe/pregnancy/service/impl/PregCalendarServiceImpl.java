@@ -300,6 +300,7 @@ public class PregCalendarServiceImpl implements IPregCalendarService {
             item.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
             item.setRepeatDaily(todo.getRepeatDaily());
             item.setRepeatIntervalDays(todo.getRepeatIntervalDays());
+            item.setRepeatEndDate(PregnancyTimeUtils.formatDate(todo.getRepeatEndDate()));
             item.setVersion(todo.getVersion());
             result.add(item);
         }

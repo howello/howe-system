@@ -42,6 +42,9 @@ public class PregTodo extends BaseEntity {
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
 
+    @Schema(description = "周期结束日期，含当天，空表示长期")
+    private LocalDate repeatEndDate;
+
     /** 同一次创建的多时刻共享的提醒组 ID（组内首条待办 ID），用于合并早晚提醒文案。 */
     @Schema(description = "提醒组ID")
     private Long reminderGroupId;

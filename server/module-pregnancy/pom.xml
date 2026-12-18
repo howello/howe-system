@@ -35,6 +35,13 @@
             <artifactId>module-ai</artifactId>
         </dependency>
 
+        <!-- 周期待办回归测试使用独立内存库，覆盖实际的 MyBatis 映射与提醒排程。 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+
     </dependencies>
 
 </project>

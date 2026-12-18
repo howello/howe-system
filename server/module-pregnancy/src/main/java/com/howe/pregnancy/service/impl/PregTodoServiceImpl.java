@@ -94,6 +94,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         batch.setDueTimes(List.of(body.getDueTime() == null ? "" : body.getDueTime()));
         batch.setRepeatDaily(body.getRepeatDaily());
         batch.setRepeatIntervalDays(body.getRepeatIntervalDays());
+        batch.setRepeatEndDate(body.getRepeatEndDate());
         batch.setNote(body.getNote());
         List<Long> ids = createBatchInternal(batch, false);
         return toVO(todoMapper.selectAnyById(ids.get(0)));
@@ -121,6 +122,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
     private List<Long> createBatchInternal(TodoBatchCreateBody body, boolean batchStyle) {
         LocalDate dueDate = PregnancyTimeUtils.parseDate(body.getDueDate(), "待办日期");
         boolean repeat = Boolean.TRUE.equals(body.getRepeatDaily());
+        LocalDate endDate = repeatEndDate(body.getRepeatEndDate(), repeat, dueDate, null);
         List<LocalTime> times = normalizeTimes(body.getDueTimes());
         if (!repeat && times.isEmpty()) {
             // 普通一次性待办未选时刻时可直接使用默认 08:00。
@@ -133,6 +135,10 @@ public class PregTodoServiceImpl implements IPregTodoService {
         String digest = batchStyle
                 ? RequestHashUtils.hash(title, dueDate, times, body.getNote(), repeat, interval)
                 : legacyDigest(title, body.getDueDate(), times.get(0).toString(), body.getNote(), repeat, interval);
+        // 长期任务沿用原摘要，旧客户端重试时仍能命中原记录。
+        if (endDate != null) {
+            digest = RequestHashUtils.hash(digest, endDate);
+        }
         List<Long> ids = new ArrayList<>();
         if (requestId != null && !requestId.isEmpty()) {
             for (int index = 0; index < times.size(); index++) {
@@ -163,6 +169,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
             todo.setRepeatDaily(repeat);
             // 数据库中该列非空；一次性任务保留默认间隔但不参与续期。
             todo.setRepeatIntervalDays(interval);
+            todo.setRepeatEndDate(endDate);
             todo.setNote(body.getNote());
             todo.setDone(Boolean.FALSE);
             todo.setRequestId(requestId == null || requestId.isEmpty() ? null
@@ -225,6 +232,21 @@ public class PregTodoServiceImpl implements IPregTodoService {
         }
     }
 
+    /** 周期结束日包含当天。编辑时未传沿用原值，显式空字符串恢复长期。 */
+    private LocalDate repeatEndDate(String text, boolean repeat, LocalDate dueDate, LocalDate previous) {
+        if (!repeat) {
+            return null;
+        }
+        LocalDate endDate = text == null ? previous : PregnancyTimeUtils.parseOptionalDate(text, "结束日期");
+        if (text != null && endDate != null && !PregnancyTimeUtils.formatDate(endDate).equals(text.trim())) {
+            throw PregnancyException.invalid("结束日期无效");
+        }
+        if (endDate != null && endDate.isBefore(dueDate)) {
+            throw PregnancyException.invalid("结束日期不能早于开始日期");
+        }
+        return endDate;
+    }
+
     /** 旧客户端未传间隔时沿用每日提醒。 */
     private int intervalDays(Integer days) {
         if (days == null) return 1;
@@ -275,6 +297,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         }
         int interval = intervalDays(body.getRepeatIntervalDays() == null
                 ? current.getRepeatIntervalDays() : body.getRepeatIntervalDays());
+        LocalDate endDate = repeatEndDate(body.getRepeatEndDate(), repeat, dueDate, current.getRepeatEndDate());
         String title = body.getTitle() == null || body.getTitle().isBlank()
                 ? current.getTitle() : body.getTitle().trim();
         String note = body.getNote() == null ? current.getNote() : body.getNote();
@@ -290,8 +313,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
             if (todoMapper.update(current) == 0) {
                 throw PregnancyException.versionConflict();
             }
-            createExtra(title, note, dueDate, dueTime, false, interval, extraTimes,
-                    ensureReminderGroup(current));
+            createExtra(current, extraTimes, ensureReminderGroup(current));
             return toVO(todoMapper.selectAnyById(id));
         }
 
@@ -302,27 +324,38 @@ public class PregTodoServiceImpl implements IPregTodoService {
             throw PregnancyException.versionConflict();
         }
         long shift = ChronoUnit.DAYS.between(current.getDueDate(), dueDate);
+        boolean extending = current.getRepeatEndDate() != null
+                && (endDate == null || endDate.isAfter(current.getRepeatEndDate()));
+        PregTodo latest = null;
         for (PregTodo row : rows) {
-            if (Objects.equals(row.getId(), current.getId())) {
-                if (row.getProcessedAt() == null) {
-                    if (todoMapper.updatePendingOccurrence(row.getId(), title, note, dueDate, dueTime,
-                            Boolean.TRUE, interval, body.getVersion(), SecurityUtils.getUsername()) == 0) {
-                        throw PregnancyException.versionConflict();
-                    }
-                } else if (todoMapper.updateOccurrence(row.getId(), title, note, dueDate, dueTime,
-                        Boolean.TRUE, interval, body.getVersion(), SecurityUtils.getUsername()) == 0) {
-                    throw PregnancyException.versionConflict();
-                }
-                syncRowReminder(todoMapper.selectAnyById(row.getId()));
+            if (!"0".equals(row.getDelFlag())) {
                 continue;
             }
-            if (row.getProcessedAt() != null) {
+            latest = row;
+            boolean selected = Objects.equals(row.getId(), current.getId());
+            if (!selected && row.getProcessedAt() != null) {
                 // 已提醒或已完成的历史记录保持原样。
                 continue;
             }
-            LocalDate targetDate = row.getDueDate() == null ? null : row.getDueDate().plusDays(shift);
-            if (todoMapper.updatePendingOccurrence(row.getId(), title, note, targetDate, dueTime,
-                    Boolean.TRUE, interval, row.getVersion(), SecurityUtils.getUsername()) == 0) {
+            LocalDate targetDate = selected ? dueDate : row.getDueDate().plusDays(shift);
+            LocalDate rowEnd = body.getRepeatEndDate() == null ? row.getRepeatEndDate() : endDate;
+            if (rowEnd != null && targetDate.isAfter(rowEnd)) {
+                // 从历史条目缩短周期时，下一期可能已经生成并进入待发队列。
+                taskMapper.cancelByBusiness(PregnancyConstants.TASK_TODO_REMINDER, row.getId(),
+                        PregnancyTimeUtils.now().toLocalDateTime());
+                if (todoMapper.logicalDelete(row.getId(), SecurityUtils.getUsername()) == 0) {
+                    throw PregnancyException.versionConflict();
+                }
+                continue;
+            }
+            row.setTitle(title);
+            row.setNote(note);
+            row.setDueDate(targetDate);
+            row.setDueTime(dueTime);
+            row.setRepeatIntervalDays(interval);
+            row.setRepeatEndDate(rowEnd);
+            row.setUpdateBy(SecurityUtils.getUsername());
+            if (todoMapper.updateOccurrence(row) == 0) {
                 throw PregnancyException.versionConflict();
             }
             syncRowReminder(todoMapper.selectAnyById(row.getId()));
@@ -332,8 +365,12 @@ public class PregTodoServiceImpl implements IPregTodoService {
                 && todoMapper.bumpSeriesHeadVersion(head.getId(), head.getVersion()) == 0) {
             throw PregnancyException.versionConflict();
         }
-        createExtra(title, note, dueDate, dueTime, true, interval, extraTimes,
-                ensureReminderGroup(current));
+        PregTodo edited = rows.get(0);
+        createExtra(edited, extraTimes, ensureReminderGroup(edited));
+        if (extending && latest != null && latest.getProcessedAt() != null) {
+            // 自然到期后延长，从最后一次已处理的日期续排，不重发历史提醒或复用已撤销的期号。
+            scheduleNext(head, edited, latest.getDueDate(), rows.get(rows.size() - 1).getOccurrenceNo());
+        }
         return toVO(todoMapper.selectAnyById(id));
     }
 
@@ -344,29 +381,31 @@ public class PregTodoServiceImpl implements IPregTodoService {
                 && body.getDueTime() == null
                 && body.getRepeatDaily() == null
                 && body.getRepeatIntervalDays() == null
+                && body.getRepeatEndDate() == null
                 && body.getNote() == null
                 && (body.getExtraDueTimes() == null || body.getExtraDueTimes().isEmpty());
     }
 
     /** 编辑时另加的时刻各自建立独立待办，周期任务同样只生成开始日期首条。 */
-    private void createExtra(String title, String note, LocalDate dueDate, LocalTime sourceTime,
-                             boolean repeat, int interval, List<LocalTime> extraTimes, Long reminderGroupId) {
+    private void createExtra(PregTodo source, List<LocalTime> extraTimes, Long reminderGroupId) {
         if (extraTimes == null || extraTimes.isEmpty()) {
             return;
         }
+        boolean repeat = Boolean.TRUE.equals(source.getRepeatDaily());
         for (LocalTime time : extraTimes) {
-            if (Objects.equals(sourceTime, time)) {
+            if (Objects.equals(source.getDueTime(), time)) {
                 continue;
             }
             PregTodo extra = new PregTodo();
-            extra.setTitle(title);
-            extra.setDueDate(dueDate);
+            extra.setTitle(source.getTitle());
+            extra.setDueDate(source.getDueDate());
             extra.setDueTime(time);
             extra.setRepeatDaily(repeat);
-            extra.setRepeatIntervalDays(interval);
+            extra.setRepeatIntervalDays(source.getRepeatIntervalDays());
+            extra.setRepeatEndDate(source.getRepeatEndDate());
             // 新增时刻与当前条目属于同一次设置，共享提醒组。
             extra.setReminderGroupId(reminderGroupId);
-            extra.setNote(note);
+            extra.setNote(source.getNote());
             extra.setDone(Boolean.FALSE);
             extra.setCreateBy(SecurityUtils.getUsername());
             if (repeat) {
@@ -548,7 +587,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
             return;
         }
         PregTodo locked = todoMapper.selectByIdForUpdate(id);
-        if (locked == null || locked.getProcessedAt() != null) {
+        if (locked == null || !"0".equals(locked.getDelFlag()) || locked.getProcessedAt() != null) {
             return;
         }
         enqueueReminder(locked);
@@ -575,25 +614,31 @@ public class PregTodoServiceImpl implements IPregTodoService {
         if (updated == 0) {
             return;
         }
-        int interval = current.getRepeatIntervalDays() == null ? 1 : current.getRepeatIntervalDays();
+        scheduleNext(head, current, current.getDueDate(), current.getOccurrenceNo());
+    }
+
+    /**
+     * 按最新规则续排，停机跨期时只保留下一条仍在提醒窗口内的待办。
+     *
+     * @param head 系列首条
+     * @param current 提供标题、时刻与周期规则的条目
+     * @param baseDate 最近处理的计划日期
+     * @param lastNo 已占用的最大期号，包含因缩短周期撤销的条目
+     */
+    private void scheduleNext(PregTodo head, PregTodo current, LocalDate baseDate, Integer lastNo) {
+        int interval = intervalDays(current.getRepeatIntervalDays());
         LocalTime time = current.getDueTime() == null ? LocalTime.of(8, 0) : current.getDueTime();
-        LocalDate baseDate = current.getDueDate();
         LocalDateTime cutoff = PregnancyTimeUtils.now().toLocalDateTime()
                 .minusMinutes(PregnancyConfig.reminderLateMinutes());
-        LocalDate nextDate = baseDate.plusDays(interval);
-        LocalDateTime nextAt = nextDate.atTime(time);
-        // 停机跨期：解析到最新已到期的计划日期，中间期次不补建。
-        while (!nextAt.isAfter(cutoff)) {
+        LocalDate nextDate = baseDate;
+        int targetNo = lastNo == null ? 1 : lastNo;
+        do {
             nextDate = nextDate.plusDays(interval);
-            nextAt = nextDate.atTime(time);
-        }
-        int currentNo = current.getOccurrenceNo() == null ? 1 : current.getOccurrenceNo();
-        // 停机跨期时期号按跨过的自然期次递增，避免不同系列之间的期号错位。
-        long skipped = 0;
-        if (interval > 0) {
-            skipped = ChronoUnit.DAYS.between(baseDate.plusDays(interval), nextDate) / interval;
-        }
-        int targetNo = currentNo + 1 + (int) skipped;
+            if (current.getRepeatEndDate() != null && nextDate.isAfter(current.getRepeatEndDate())) {
+                return;
+            }
+            targetNo++;
+        } while (!nextDate.atTime(time).isAfter(cutoff));
         // 下一期沿用本时刻的提醒组，早晚提醒仍能相互看到对方的计划；
         // 升级前未分组的旧系列先按系列首条补齐，后续各期一并带上组 ID。
         Long groupId = current.getReminderGroupId();
@@ -606,7 +651,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         if (pendingId != null && !Objects.equals(pendingId, current.getId())) {
             PregTodo pendingNext = todoMapper.selectByIdForUpdate(pendingId);
             if (pendingNext != null) {
-                todoMapper.movePendingOccurrence(pendingNext.getId(), nextDate, targetNo,
+                todoMapper.movePendingOccurrence(pendingNext.getId(), nextDate, current.getRepeatEndDate(), targetNo,
                         pendingNext.getVersion());
                 enqueueReminder(todoMapper.selectAnyById(pendingNext.getId()));
             }
@@ -619,6 +664,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         next.setDueTime(time);
         next.setRepeatDaily(Boolean.TRUE);
         next.setRepeatIntervalDays(interval);
+        next.setRepeatEndDate(current.getRepeatEndDate());
         next.setReminderGroupId(groupId);
         next.setSeriesId(head.getId());
         next.setOccurrenceNo(targetNo);
@@ -757,35 +803,10 @@ public class PregTodoServiceImpl implements IPregTodoService {
             // 未完成的首条仍由到点扫描处理，不提前生成下一期。
             return;
         }
-        LocalDate baseDate = todo.getDueDate();
-        int interval = todo.getRepeatIntervalDays() == null ? 1 : todo.getRepeatIntervalDays();
-        LocalDate nextDate = baseDate.plusDays(interval);
-        LocalDateTime cutoff = PregnancyTimeUtils.now().toLocalDateTime()
-                .minusMinutes(PregnancyConfig.reminderLateMinutes());
-        LocalDateTime nextAt = nextDate.atTime(todo.getDueTime());
-        while (!nextAt.isAfter(cutoff)) {
-            nextDate = nextDate.plusDays(interval);
-            nextAt = nextDate.atTime(todo.getDueTime());
-        }
         OffsetDateTime processedAt = todo.getDoneAt() == null ? PregnancyTimeUtils.now() : todo.getDoneAt();
-        todoMapper.markProcessed(todo.getId(), processedAt.toLocalDateTime(), todo.getVersion());
-        long skipped = ChronoUnit.DAYS.between(baseDate.plusDays(interval), nextDate) / interval;
-        int targetNo = 2 + (int) skipped;
-        if (todoMapper.selectBySeriesOccurrence(todo.getSeriesId(), targetNo) != null) {
-            return;
+        if (todoMapper.markProcessed(todo.getId(), processedAt.toLocalDateTime(), todo.getVersion()) > 0) {
+            scheduleNext(todo, todo, todo.getDueDate(), todo.getOccurrenceNo());
         }
-        PregTodo next = new PregTodo();
-        next.setTitle(todo.getTitle());
-        next.setNote(todo.getNote());
-        next.setDueDate(nextDate);
-        next.setDueTime(todo.getDueTime());
-        next.setRepeatDaily(Boolean.TRUE);
-        next.setRepeatIntervalDays(interval);
-        next.setReminderGroupId(todo.getReminderGroupId());
-        next.setSeriesId(todo.getSeriesId());
-        next.setOccurrenceNo(targetNo);
-        todoMapper.insertOccurrence(next);
-        enqueueReminder(todoMapper.selectAnyById(next.getId()));
     }
 
     /**
@@ -801,6 +822,7 @@ public class PregTodoServiceImpl implements IPregTodoService {
         vo.setDueDate(PregnancyTimeUtils.formatDate(todo.getDueDate()));
         vo.setDueTime(todo.getDueTime() == null ? null : todo.getDueTime().toString());
         vo.setRepeatIntervalDays(todo.getRepeatIntervalDays());
+        vo.setRepeatEndDate(PregnancyTimeUtils.formatDate(todo.getRepeatEndDate()));
         vo.setRepeatDaily(todo.getRepeatDaily());
         vo.setSeriesId(todo.getSeriesId() == null ? null : String.valueOf(todo.getSeriesId()));
         vo.setOccurrenceNo(todo.getOccurrenceNo());

@@ -10,6 +10,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="dueDate"   column="due_date"/>
         <result property="dueTime"   column="due_time"/>
         <result property="repeatIntervalDays" column="repeat_interval_days"/>
+        <result property="repeatEndDate" column="repeat_end_date"/>
         <result property="reminderGroupId" column="reminder_group_id"/>
         <result property="repeatDaily" column="repeat_daily"/>
         <result property="note"      column="note"/>
@@ -34,7 +35,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectTodoColumns">
-        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.reminder_group_id,
+        t.id, t.title, t.due_date, t.due_time, t.repeat_daily, t.repeat_interval_days, t.repeat_end_date, t.reminder_group_id,
         t.note, t.done, t.done_at, t.done_by,
         t.series_id, t.occurrence_no, t.processed_at, t.series_stopped_at,
         t.checkup_id, t.checkup_occurrence_date,
@@ -106,11 +107,11 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insert" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, repeat_interval_days, reminder_group_id, note, done,
+            title, due_date, due_time, repeat_daily, repeat_interval_days, repeat_end_date, reminder_group_id, note, done,
             series_id, occurrence_no, processed_at, series_stopped_at,
             request_id, request_hash, version, create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{reminderGroupId},
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{repeatEndDate}, #{reminderGroupId},
             #{note}, #{done},
             #{seriesId}, #{occurrenceNo}, #{processedAt}, #{seriesStoppedAt},
             #{requestId}, #{requestHash}, 1, #{createBy}, now(3)
@@ -286,7 +287,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where id = #{id} and version = #{version} and del_flag = '0' and checkup_occurrence_date is null
     </update>
 
-    <update id="updatePendingOccurrence">
+    <update id="updateOccurrence" parameterType="com.howe.pregnancy.domain.PregTodo">
         update preg_todo
         set title = #{title},
             note = #{note},
@@ -294,29 +295,20 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             due_time = #{dueTime},
             repeat_daily = #{repeatDaily},
             repeat_interval_days = #{repeatIntervalDays},
-            version = version + 1,
-            update_by = #{updateBy},
-            update_time = now(3)
-        where id = #{id} and version = #{version} and del_flag = '0' and processed_at is null
-    </update>
-
-    <update id="updateOccurrence">
-        update preg_todo
-        set title = #{title},
-            note = #{note},
-            due_date = #{dueDate},
-            due_time = #{dueTime},
-            repeat_daily = #{repeatDaily},
-            repeat_interval_days = #{repeatIntervalDays},
+            repeat_end_date = #{repeatEndDate},
             version = version + 1,
             update_by = #{updateBy},
             update_time = now(3)
         where id = #{id} and version = #{version} and del_flag = '0'
+        <if test="processedAt == null">
+            and processed_at is null
+        </if>
     </update>
 
     <update id="movePendingOccurrence">
         update preg_todo
         set due_date = #{dueDate},
+            repeat_end_date = #{repeatEndDate},
             occurrence_no = #{occurrenceNo},
             version = version + 1,
             update_time = now(3)
@@ -346,10 +338,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <insert id="insertOccurrence" parameterType="com.howe.pregnancy.domain.PregTodo"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_todo (
-            title, due_date, due_time, repeat_daily, repeat_interval_days, reminder_group_id, note, done,
+            title, due_date, due_time, repeat_daily, repeat_interval_days, repeat_end_date, reminder_group_id, note, done,
             series_id, occurrence_no, create_by, create_time
         ) values (
-            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{reminderGroupId},
+            #{title}, #{dueDate}, #{dueTime}, #{repeatDaily}, #{repeatIntervalDays}, #{repeatEndDate}, #{reminderGroupId},
             #{note}, 0, #{seriesId}, #{occurrenceNo}, 'system', now(3)
         )
     </insert>
@@ -413,7 +405,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </update>
 
     <select id="selectByDay" resultMap="TodoResult">
-        select t.id, t.title, t.done, t.due_time, t.repeat_daily, t.repeat_interval_days, t.version
+        select t.id, t.title, t.done, t.due_time, t.repeat_daily, t.repeat_interval_days, t.repeat_end_date, t.version
         from preg_todo t
         where t.due_date = #{dueDate} and <include refid="visibleTodo"/>
         order by t.done asc, t.due_time asc, t.id asc

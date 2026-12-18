@@ -36,6 +36,9 @@ public class TodoCreateBody {
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
 
+    @Schema(description = "周期结束日期（YYYY-MM-DD），含当天，空表示长期")
+    private String repeatEndDate;
+
     @Schema(description = "备注")
     @Size(max = 2000, message = "备注长度不能超过2000")
     private String note;

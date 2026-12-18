@@ -32,7 +32,7 @@ class TodoReminderTextTest {
      */
     @Test
     void morningReminderPointsToTonight() {
-        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null,
+        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, TODAY, null,
                 MORNING_EVENING, TODAY, LocalTime.of(20, 0), TODAY);
         assertTrue(text.contains("节奏：一天两次"), text);
         assertTrue(text.contains("下次提醒是今天 20:00"), text);
@@ -43,7 +43,7 @@ class TodoReminderTextTest {
      */
     @Test
     void eveningReminderPointsToTomorrowMorning() {
-        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(20, 0), true, 1, null,
+        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(20, 0), true, 1, TODAY.plusDays(1), null,
                 MORNING_EVENING, TODAY.plusDays(1), LocalTime.of(8, 0), TODAY);
         assertTrue(text.contains("节奏：一天两次"), text);
         assertTrue(text.contains("下次提醒是明天 08:00"), text);
@@ -54,7 +54,7 @@ class TodoReminderTextTest {
      */
     @Test
     void singleTimeFallsBackToOnePerDay() {
-        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null,
+        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null, null,
                 List.of(LocalTime.of(8, 0)), TODAY.plusDays(1), LocalTime.of(8, 0), TODAY);
         assertTrue(text.contains("节奏：一天一次"), text);
         assertTrue(text.contains("下次提醒是明天 08:00"), text);
@@ -65,7 +65,7 @@ class TodoReminderTextTest {
      */
     @Test
     void intervalAndTimesCombine() {
-        String text = TodoReminderText.build("产检准备", TODAY, LocalTime.of(8, 0), true, 3, null,
+        String text = TodoReminderText.build("产检准备", TODAY, LocalTime.of(8, 0), true, 3, null, null,
                 MORNING_EVENING, TODAY, LocalTime.of(20, 0), TODAY);
         assertTrue(text.contains("节奏：每 3 天两次"), text);
     }
@@ -75,17 +75,24 @@ class TodoReminderTextTest {
      */
     @Test
     void fallbackUsesInterval() {
-        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null,
+        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null, null,
                 List.of(LocalTime.of(8, 0)), null, null, TODAY);
         assertTrue(text.contains("下次提醒是明天 08:00"), text);
     }
 
-    /**
-     * 一次性任务只有一次时不提示下一次
-     */
+    /** 间隔跨过结束日时不预告不存在的下一次提醒。 */
+    @Test
+    void lastOccurrenceDoesNotPredictAnotherReminder() {
+        String text = TodoReminderText.build("喝一口水", TODAY, LocalTime.of(20, 0), true, 3, TODAY.plusDays(1), null,
+                MORNING_EVENING, null, null, TODAY);
+        assertTrue(text.contains("最后一次提醒"), text);
+        assertFalse(text.contains("下次提醒"), text);
+    }
+
+    /** 一次性任务只有一次时不提示下一次。 */
     @Test
     void oneTimeReminderSaysOnce() {
-        String text = TodoReminderText.build("拿报告", TODAY, LocalTime.of(9, 30), false, 1, null,
+        String text = TodoReminderText.build("拿报告", TODAY, LocalTime.of(9, 30), false, 1, null, null,
                 List.of(LocalTime.of(9, 30)), null, null, TODAY);
         assertTrue(text.contains("这件事只提醒这一次"), text);
         assertFalse(text.contains("下次提醒"), text);
@@ -96,7 +103,7 @@ class TodoReminderTextTest {
      */
     @Test
     void oneTimeReminderMentionsSecondTime() {
-        String text = TodoReminderText.build("拿报告", TODAY, LocalTime.of(9, 30), false, 1, null,
+        String text = TodoReminderText.build("拿报告", TODAY, LocalTime.of(9, 30), false, 1, null, null,
                 List.of(LocalTime.of(9, 30), LocalTime.of(15, 0)), TODAY, LocalTime.of(15, 0), TODAY);
         assertTrue(text.contains("接下来还有一次提醒：今天 15:00"), text);
     }
@@ -106,7 +113,7 @@ class TodoReminderTextTest {
      */
     @Test
     void blankNoteIsSkipped() {
-        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, "  ",
+        String text = TodoReminderText.build("吃药", TODAY, LocalTime.of(8, 0), true, 1, null, "  ",
                 MORNING_EVENING, TODAY, LocalTime.of(20, 0), TODAY);
         assertFalse(text.contains("小提示"), text);
     }

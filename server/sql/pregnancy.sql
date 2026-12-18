@@ -155,6 +155,7 @@ create table preg_todo (
   due_time   time            default null            comment '可选时刻',
   repeat_daily tinyint(1)    not null default 0      comment '是否为周期性任务（旧版含义：从日期起周期提醒）',
   repeat_interval_days tinyint unsigned not null default 1 comment '周期提醒间隔天数',
+  repeat_end_date date       default null            comment '周期结束日期（含当天，空表示长期）',
   reminder_group_id bigint unsigned default null     comment '提醒组ID（同一次创建的多时刻共享），用于合并推送频率与下次提醒',
   series_id  bigint unsigned default null            comment '周期系列ID（首条待办ID），一次性与产检待办为空',
   occurrence_no int          default null            comment '系列内期号，从1开始',

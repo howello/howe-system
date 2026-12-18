@@ -159,6 +159,9 @@ public class CalendarDayVO {
         @Schema(description = "周期提醒间隔天数")
         private Integer repeatIntervalDays;
 
+        @Schema(description = "周期结束日期，含当天，空表示长期")
+        private String repeatEndDate;
+
         @Schema(description = "待办版本")
         private Integer version;
     }

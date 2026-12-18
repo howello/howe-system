@@ -35,6 +35,7 @@ public final class TodoReminderText {
      * @param dueTime    本次待办时刻
      * @param repeat     是否周期任务
      * @param interval   提醒间隔天数
+     * @param endDate    周期结束日期（含当天），长期为空
      * @param note       备注，可为空
      * @param groupTimes 提醒组内仍有效的时刻，可为空
      * @param nextDate   下一次提醒日期，可为空；为空时按间隔推算
@@ -43,17 +44,28 @@ public final class TodoReminderText {
      * @return 推送文本
      */
     public static String build(String title, LocalDate dueDate, LocalTime dueTime, boolean repeat, int interval,
-                               String note, List<LocalTime> groupTimes, LocalDate nextDate, LocalTime nextTime,
-                               LocalDate today) {
+                               LocalDate endDate, String note, List<LocalTime> groupTimes,
+                               LocalDate nextDate, LocalTime nextTime, LocalDate today) {
         String time = formatTime(dueTime);
         StringBuilder content = new StringBuilder("【宝宝 · ")
                 .append(greetingOf(dueTime)).append("】\n\n")
                 .append("该「").append(title).append("」啦～\n")
                 .append("今天的安排：").append(PregnancyTimeUtils.formatDate(dueDate)).append(" ").append(time);
         if (repeat) {
-            content.append("\n节奏：").append(rhythmText(interval, groupTimes == null ? 0 : groupTimes.size()))
-                    .append("，下次提醒是")
-                    .append(nextText(dueDate, dueTime, interval, nextDate, nextTime, today));
+            content.append("\n节奏：").append(rhythmText(interval, groupTimes == null ? 0 : groupTimes.size()));
+            // 同组的其他时刻仍可能有实际安排，只有推算下一期时才使用本时刻的期限。
+            if (nextDate == null || nextTime == null) {
+                nextDate = dueDate.plusDays(Math.max(1, interval));
+                nextTime = dueTime;
+                if (endDate != null && nextDate.isAfter(endDate)) {
+                    nextDate = null;
+                }
+            }
+            if (nextDate == null) {
+                content.append("，这是最后一次提醒");
+            } else {
+                content.append("，下次提醒是").append(dayText(nextDate, today)).append(" ").append(formatTime(nextTime));
+            }
         } else if (nextDate != null && nextTime != null) {
             // 同一次设置多个时刻时，一次性任务也可能还有下一次。
             content.append("\n接下来还有一次提醒：").append(dayText(nextDate, today))
@@ -103,27 +115,6 @@ public final class TodoReminderText {
             return times == 1 ? "一天一次" : "一天" + count + "次";
         }
         return times == 1 ? "每 " + interval + " 天一次" : "每 " + interval + " 天" + count + "次";
-    }
-
-    /**
-     * 下一次提醒的展示文案
-     *
-     * @param dueDate  本次日期
-     * @param dueTime  本次时刻
-     * @param interval 间隔天数
-     * @param nextDate 组内下一条的日期，可为空
-     * @param nextTime 组内下一条的时刻，可为空
-     * @param today    业务今天
-     * @return 例如「今天 20:00」「明天 08:00」
-     */
-    private static String nextText(LocalDate dueDate, LocalTime dueTime, int interval,
-                                   LocalDate nextDate, LocalTime nextTime, LocalDate today) {
-        if (nextDate != null && nextTime != null) {
-            return dayText(nextDate, today) + " " + formatTime(nextTime);
-        }
-        // 组内没有后续记录时退回按间隔推算。
-        LocalDate fallback = dueDate.plusDays(Math.max(1, interval));
-        return dayText(fallback, today) + " " + formatTime(dueTime);
     }
 
     /**

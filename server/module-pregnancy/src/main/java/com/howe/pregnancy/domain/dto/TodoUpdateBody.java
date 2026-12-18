@@ -36,6 +36,9 @@ public class TodoUpdateBody {
     /** 提醒间隔天数，以开始日期为起点。 */
     private Integer repeatIntervalDays;
 
+    @Schema(description = "周期结束日期（YYYY-MM-DD），含当天，未传保留原值，空字符串改为长期")
+    private String repeatEndDate;
+
     @Schema(description = "编辑时另加的时刻（HH:mm），每个时刻新建一条独立待办")
     private java.util.List<String> extraDueTimes;
 

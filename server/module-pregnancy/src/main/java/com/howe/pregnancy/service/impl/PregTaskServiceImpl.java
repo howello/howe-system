@@ -492,6 +492,11 @@ public class PregTaskServiceImpl implements IPregTaskService {
             }
         }
         OffsetDateTime now = PregnancyTimeUtils.now();
+        if (todo.getRepeatEndDate() != null && (todo.getDueDate().isAfter(todo.getRepeatEndDate())
+                || now.toLocalDate().isAfter(todo.getRepeatEndDate()))) {
+            finishSkipped(task, leaseToken, "TODO_SERIES_ENDED");
+            return;
+        }
         LocalDateTime scheduled = todo.getDueDate().atTime(todo.getDueTime());
         // 排程后又被编辑时，任务时刻会早于待办新时刻，此时交给重新排程后的任务发送。
         if (task.getNextRunAt() != null
@@ -542,9 +547,9 @@ public class PregTaskServiceImpl implements IPregTaskService {
         List<LocalTime> groupTimes = reminderGroupTimes(todo);
         PregTodo next = nextGroupReminder(todo);
         log.info("孕期待办推送：todoId={}, 组内时刻={}, 下一次={}", todo.getId(), groupTimes,
-                next == null ? "按间隔推算" : next.getDueDate() + " " + next.getDueTime());
+                next == null ? "暂无后续记录" : next.getDueDate() + " " + next.getDueTime());
         return TodoReminderText.build(todo.getTitle(), todo.getDueDate(), todo.getDueTime(), repeat, interval,
-                todo.getNote(), groupTimes,
+                todo.getRepeatEndDate(), todo.getNote(), groupTimes,
                 next == null ? null : next.getDueDate(), next == null ? null : next.getDueTime(),
                 PregnancyTimeUtils.businessToday());
     }

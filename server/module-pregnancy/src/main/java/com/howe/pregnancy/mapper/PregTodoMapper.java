@@ -126,56 +126,25 @@ public interface PregTodoMapper {
     int update(PregTodo todo);
 
     /**
-     * 更新系列中尚未处理的后续条目
+     * 按版本更新所选条目或后续未处理条目的内容与周期规则。
      *
-     * @param id                  待办 ID
-     * @param title               标题
-     * @param note                备注
-     * @param dueDate             日期
-     * @param dueTime             时刻
-     * @param repeatDaily         是否周期
-     * @param repeatIntervalDays  间隔天数
-     * @param updateBy            操作人
+     * @param todo 已锁定的条目，未处理时额外校验处理状态
      * @return 影响行数
      */
-    int updatePendingOccurrence(@Param("id") Long id, @Param("title") String title,
-                                @Param("note") String note, @Param("dueDate") LocalDate dueDate,
-                                @Param("dueTime") LocalTime dueTime, @Param("repeatDaily") Boolean repeatDaily,
-                                @Param("repeatIntervalDays") Integer repeatIntervalDays,
-                                @Param("version") Integer version,
-                                @Param("updateBy") String updateBy);
-
-    /**
-     * 更新指定条目的内容与规则（不限是否已处理，由调用方决定范围）
-     *
-     * @param id                  待办 ID
-     * @param title               标题
-     * @param note                备注
-     * @param dueDate             日期
-     * @param dueTime             时刻
-     * @param repeatDaily         是否周期
-     * @param repeatIntervalDays  间隔天数
-     * @param version             预期版本
-     * @param updateBy            操作人
-     * @return 影响行数
-     */
-    int updateOccurrence(@Param("id") Long id, @Param("title") String title,
-                         @Param("note") String note, @Param("dueDate") LocalDate dueDate,
-                         @Param("dueTime") LocalTime dueTime, @Param("repeatDaily") Boolean repeatDaily,
-                         @Param("repeatIntervalDays") Integer repeatIntervalDays,
-                         @Param("version") Integer version,
-                         @Param("updateBy") String updateBy);
+    int updateOccurrence(PregTodo todo);
 
     /**
      * 原地推进系列中尚未处理的条目到最新一期
      *
      * @param id           待办 ID
      * @param dueDate      新日期
+     * @param repeatEndDate 周期结束日期，空表示长期
      * @param occurrenceNo 新期号
      * @param version      预期版本
      * @return 影响行数
      */
     int movePendingOccurrence(@Param("id") Long id, @Param("dueDate") LocalDate dueDate,
+                              @Param("repeatEndDate") LocalDate repeatEndDate,
                               @Param("occurrenceNo") Integer occurrenceNo,
                               @Param("version") Integer version);
 
