@@ -405,6 +405,12 @@ from dual
 where not exists (select 1 from sys_config where config_key = 'pregnancy.lastMenstrualPeriod');
 
 insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
+select '孕期-预产期', 'pregnancy.dueDate', '', 'N', '孕期', 'admin', sysdate(),
+       '格式 YYYY-MM-DD。填写后优先使用此日期，留空则按末次月经第一天加 280 天推算。', 'N'
+from dual
+where not exists (select 1 from sys_config where config_key = 'pregnancy.dueDate');
+
+insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
 select '孕期-企微机器人凭证', 'pregnancy.wecom.webhookKey', '', 'N', '孕期', 'admin', sysdate(),
        '用于孕期提醒。填写企业微信群机器人 Webhook 的 key 参数', 'Y'
 from dual

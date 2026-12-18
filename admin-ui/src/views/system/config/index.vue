@@ -274,18 +274,11 @@ const data = reactive({
   } as ConfigQueryParams,
   rules: {
     configName: [{ required: true, message: "参数名称不能为空", trigger: "blur" }],
-    configKey: [{ required: true, message: "参数键名不能为空", trigger: "blur" }],
-    configValue: [{ required: true, message: "参数键值不能为空", trigger: "blur" }]
+    configKey: [{ required: true, message: "参数键名不能为空", trigger: "blur" }]
   }
 })
 
 const { queryParams, form, rules } = toRefs(data)
-
-// 敏感参数在「修改」时允许留空表示不覆盖；新增仍然必填
-watch([() => form.value.sensitive, () => form.value.configId], ([sensitive, configId]: [string | undefined, number | undefined]) => {
-  const rule = rules.value.configValue[0]
-  rule.required = !(sensitive === "Y" && configId != undefined)
-}, { immediate: true })
 
 /** 查询参数列表 */
 function getList() {
@@ -332,7 +325,7 @@ function reset() {
     configId: undefined,
     configName: undefined,
     configKey: undefined,
-    configValue: undefined,
+    configValue: "",
     configType: "Y",
     paramType: undefined,
     sensitive: "N",

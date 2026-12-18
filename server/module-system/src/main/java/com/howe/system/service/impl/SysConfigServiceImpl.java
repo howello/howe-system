@@ -211,7 +211,8 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigProvider
     public int insertConfig(SysConfig config)
     {
         normalizeSensitiveFlag(config);
-        String stored = encryptIfSensitive(config.getConfigKey(), config.getSensitive(), config.getConfigValue());
+        String value = StringUtils.nvl(config.getConfigValue(), StringUtils.EMPTY);
+        String stored = encryptIfSensitive(config.getConfigKey(), config.getSensitive(), value);
         config.setConfigValue(stored);
         int row = configMapper.insertConfig(config);
         if (row > 0)
@@ -269,7 +270,8 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigProvider
         int row = configMapper.updateConfig(config);
         if (row > 0)
         {
-            redisCache.setCacheObject(getCacheKey(configKey), config.getConfigValue());
+            // 未提交键值时沿用库中原值，显式清空普通参数时缓存空字符串。
+            redisCache.setCacheObject(getCacheKey(configKey), StringUtils.nvl(config.getConfigValue(), temp.getConfigValue()));
             // 分类可能被新增或清空，分类选项缓存必须换代
             invalidateParamTypesCache();
         }
@@ -495,8 +497,8 @@ public class SysConfigServiceImpl implements ISysConfigService, ConfigProvider
             return StringUtils.EMPTY;
         }
         String cached = Convert.toStr(redisCache.getCacheObject(getCacheKey(configKey)));
-        if (StringUtils.isNotEmpty(cached))
-        {
+        // 空字符串是已配置的空值，仅缓存缺失时回查数据库。
+        if (cached != null) {
             return decryptIfNeeded(cached);
         }
         SysConfig retConfig = queryConfigByKey(configKey);

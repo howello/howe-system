@@ -322,7 +322,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
         }
     }
 
-    /** 每日变化截至预产期，周变化按末次月经对齐到有资料的孕周。 */
+    /** 每日变化截至预产期，周变化按生效的预产期对齐到有资料的孕周。 */
     private boolean appliesOn(PregnancyReminderRule rule, LocalDate dueDate, LocalDate date) {
         Integer day = GestationUtils.gestationalDay(dueDate, date);
         if (day == null || day < 0) return false;

@@ -22,7 +22,6 @@ import com.howe.common.core.controller.BaseController;
 import com.howe.common.core.domain.AjaxResult;
 import com.howe.common.core.page.TableDataInfo;
 import com.howe.common.enums.BusinessType;
-import com.howe.common.utils.StringUtils;
 import com.howe.common.utils.poi.ExcelUtil;
 import com.howe.system.domain.SysConfig;
 import com.howe.system.service.ISysConfigService;
@@ -127,11 +126,6 @@ public class SysConfigController extends BaseController
         if (!configService.checkConfigKeyUnique(config))
         {
             return error("新增参数'" + config.getConfigName() + "'失败，参数键名已存在");
-        }
-        // 值字段去掉了 @NotBlank（编辑时留空表示不修改），新增场景在这里兜底
-        if (StringUtils.isEmpty(config.getConfigValue()))
-        {
-            return error("参数键值不能为空");
         }
         config.setCreateBy(getUsername());
         return toAjax(configService.insertConfig(config));

@@ -19,7 +19,7 @@ import java.util.List;
 @Schema(description = "孕期共享设置")
 public class SettingsVO {
 
-    @Schema(description = "预产期（YYYY-MM-DD），未配置为空")
+    @Schema(description = "预产期（YYYY-MM-DD），优先使用手填日期，未填写时按末次月经推算")
     private String dueDate;
 
     /** 末次月经日期 */

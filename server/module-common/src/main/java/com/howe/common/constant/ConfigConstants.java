@@ -197,6 +197,9 @@ public class ConfigConstants {
     /** 微信读书网关凭据。 */
     public static final String BOOK_WEREAD_API_KEY = "book.weread.apiKey";
 
+    /** 手动设置的预产期，留空时根据末次月经推算。 */
+    public static final String PREGNANCY_DUE_DATE = "pregnancy.dueDate";
+
     /** 孕期企微机器人凭证。 */
     public static final String PREGNANCY_WECOM_WEBHOOK_KEY = "pregnancy.wecom.webhookKey";
 

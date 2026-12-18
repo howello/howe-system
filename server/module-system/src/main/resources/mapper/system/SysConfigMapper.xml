@@ -86,7 +86,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         insert into sys_config (
 			<if test="configName != null and configName != '' ">config_name,</if>
 			<if test="configKey != null and configKey != '' ">config_key,</if>
-			<if test="configValue != null and configValue != '' ">config_value,</if>
+			<if test="configValue != null">config_value,</if>
 			<if test="configType != null and configType != '' ">config_type,</if>
 			<if test="paramType != null and paramType != '' ">param_type,</if>
 			<if test="sensitive != null and sensitive != '' ">`sensitive`,</if>
@@ -96,7 +96,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         )values(
 			<if test="configName != null and configName != ''">#{configName},</if>
 			<if test="configKey != null and configKey != ''">#{configKey},</if>
-			<if test="configValue != null and configValue != ''">#{configValue},</if>
+			<if test="configValue != null">#{configValue},</if>
 			<if test="configType != null and configType != ''">#{configType},</if>
 			<if test="paramType != null and paramType != ''">#{paramType},</if>
 			<if test="sensitive != null and sensitive != ''">#{sensitive},</if>
@@ -111,7 +111,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <set>
             <if test="configName != null and configName != ''">config_name = #{configName},</if>
             <if test="configKey != null and configKey != ''">config_key = #{configKey},</if>
-            <if test="configValue != null and configValue != ''">config_value = #{configValue},</if>
+            <!-- 不提交键值时保留原值，提交空字符串时清空。敏感参数由服务层处理。 -->
+            <if test="configValue != null">config_value = #{configValue},</if>
             <if test="configType != null and configType != ''">config_type = #{configType},</if>
             <!-- 允许显式清空分类：paramType 为 null 表示「不改」，为空字符串表示「改成未分类」。
                  因此这里只判断非 null，不再叠加非空判断，否则用户无法把分类清空。 -->

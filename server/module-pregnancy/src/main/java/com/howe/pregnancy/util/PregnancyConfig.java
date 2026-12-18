@@ -1,7 +1,6 @@
 package com.howe.pregnancy.util;
 
 import com.howe.common.constant.ConfigConstants;
-
 import com.howe.common.utils.ConfigUtils;
 import com.howe.pregnancy.constant.PregnancyConstants;
 
@@ -11,7 +10,7 @@ import java.time.format.DateTimeParseException;
 /**
  * 孕期配置读取
  *
- * <p>末次月经在「系统管理 &gt; 参数设置」维护，孕期任务使用内置默认值。
+ * <p>末次月经和预产期在「系统管理 &gt; 参数设置」维护，孕期任务使用内置默认值。
  * 这里统一封装键名与缺省值，业务代码不直接拼字符串。</p>
  *
  * @author howe
@@ -25,16 +24,41 @@ public final class PregnancyConfig {
     }
 
     /**
-     * 读取末次月经日期
-     *
-     * <p>值必须是 ISO 日期；空值或格式错误都按「未配置」处理，首页显示待设置，
-     * 各项录入与查询仍可用。</p>
+     * 读取实际配置的末次月经日期。
      *
      * @return 末次月经日期，未配置返回 null
      */
     public static LocalDate lastMenstrualPeriod() {
-        String text = ConfigUtils.getString(PregnancyConstants.CONFIG_LAST_MENSTRUAL_PERIOD);
-        if (text.isBlank()) {
+        return configuredDate(PregnancyConstants.CONFIG_LAST_MENSTRUAL_PERIOD);
+    }
+
+    /**
+     * 读取孕周、产检和提醒共用的预产期。
+     *
+     * @return 生效的预产期，两项日期均无效时返回 null
+     */
+    public static LocalDate dueDate() {
+        return dueDate(lastMenstrualPeriod());
+    }
+
+    /**
+     * 优先使用手填预产期，留空或无效时按末次月经推算，不回写参数。
+     *
+     * @param lastMenstrualPeriod 已读取的末次月经日期，可为空
+     * @return 生效的预产期，无法推算时返回 null
+     */
+    public static LocalDate dueDate(LocalDate lastMenstrualPeriod) {
+        LocalDate configured = configuredDate(ConfigConstants.PREGNANCY_DUE_DATE);
+        if (configured != null) {
+            return configured;
+        }
+        return lastMenstrualPeriod == null ? null : lastMenstrualPeriod.plusDays(PregnancyConstants.GESTATION_DAYS_AT_DUE);
+    }
+
+    /** 读取 ISO 日期，空值和无效日期均按未配置处理。 */
+    private static LocalDate configuredDate(String key) {
+        String text = ConfigUtils.getString(key);
+        if (text == null || text.isBlank()) {
             return null;
         }
         try {
@@ -42,16 +66,6 @@ public final class PregnancyConfig {
         } catch (DateTimeParseException e) {
             return null;
         }
-    }
-
-    /**
-     * 根据末次月经推算预产期。
-     *
-     * @return 末次月经后 40 周，未配置返回 null
-     */
-    public static LocalDate dueDate() {
-        LocalDate start = lastMenstrualPeriod();
-        return start == null ? null : start.plusDays(PregnancyConstants.GESTATION_DAYS_AT_DUE);
     }
 
     /**

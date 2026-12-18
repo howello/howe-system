@@ -37,12 +37,12 @@ public class PreSettingsServiceImpl implements IPreSettingsService {
     @Override
     public SettingsVO getSettings() {
         Set<String> roles = accessGuard.requireReadable();
-        LocalDate start = PregnancyConfig.lastMenstrualPeriod();
-        LocalDate dueDate = start == null ? null : start.plusDays(PregnancyConstants.GESTATION_DAYS_AT_DUE);
+        LocalDate lastMenstrualPeriod = PregnancyConfig.lastMenstrualPeriod();
+        LocalDate dueDate = PregnancyConfig.dueDate(lastMenstrualPeriod);
         LocalDate today = PregnancyTimeUtils.businessToday();
 
         SettingsVO vo = new SettingsVO();
-        vo.setLastMenstrualPeriod(PregnancyTimeUtils.formatDate(start));
+        vo.setLastMenstrualPeriod(PregnancyTimeUtils.formatDate(lastMenstrualPeriod));
         vo.setDueDate(PregnancyTimeUtils.formatDate(dueDate));
         vo.setBusinessToday(PregnancyTimeUtils.formatDate(today));
         vo.setTimezone(PregnancyConstants.TIMEZONE);

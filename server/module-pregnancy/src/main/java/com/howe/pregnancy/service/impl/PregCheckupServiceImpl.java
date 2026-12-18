@@ -69,7 +69,8 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
     public List<CheckupVO> list() {
         accessGuard.requireReadable();
         ensureSeeded();
-        return checkupMapper.selectList().stream().map(item -> toVO(item, false)).toList();
+        LocalDate dueDate = PregnancyConfig.dueDate();
+        return checkupMapper.selectList().stream().map(item -> toVO(item, false, dueDate)).toList();
     }
 
     @Override
@@ -732,6 +733,11 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
      * @return 展示对象
      */
     private CheckupVO toVO(PregCheckup checkup, boolean detail) {
+        return toVO(checkup, detail, PregnancyConfig.dueDate());
+    }
+
+    /** 同一批产检的建议窗口与逾期判断共用一次读取的预产期。 */
+    private CheckupVO toVO(PregCheckup checkup, boolean detail, LocalDate dueDate) {
         CheckupVO vo = new CheckupVO();
         vo.setId(String.valueOf(checkup.getId()));
         vo.setTitle(checkup.getTitle());
@@ -747,8 +753,8 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
         vo.setFocus(checkup.getFocus());
         vo.setStatus(checkup.getStatus());
         vo.setVersion(checkup.getVersion());
-        vo.setOverdue(deriveOverdue(checkup));
-        deriveSuggestedDates(vo, checkup);
+        vo.setOverdue(deriveOverdue(checkup, dueDate));
+        deriveSuggestedDates(vo, checkup, dueDate);
         if (detail) {
             JsonNode template = seedProvider.checkup(checkup.getSeedKey());
             if (!template.isMissingNode()) {
@@ -812,9 +818,9 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
      *
      * @param vo      展示对象
      * @param checkup 产检
+     * @param dueDate 生效的预产期
      */
-    private void deriveSuggestedDates(CheckupVO vo, PregCheckup checkup) {
-        LocalDate dueDate = PregnancyConfig.dueDate();
+    private void deriveSuggestedDates(CheckupVO vo, PregCheckup checkup, LocalDate dueDate) {
         if (dueDate == null || checkup.getSuggestStartDay() == null) {
             return;
         }
@@ -837,20 +843,18 @@ public class PregCheckupServiceImpl implements IPregCheckupService {
      * 派生逾期标签
      *
      * @param checkup 产检
+     * @param dueDate 生效的预产期
      * @return 逾期返回 true
      */
-    private Boolean deriveOverdue(PregCheckup checkup) {
+    private Boolean deriveOverdue(PregCheckup checkup, LocalDate dueDate) {
         if (PregnancyConstants.CHECKUP_COMPLETED.equals(checkup.getStatus())
                 || PregnancyConstants.CHECKUP_CANCELLED.equals(checkup.getStatus())) {
             return false;
         }
         LocalDate target = checkup.getAppointmentDate() != null ? checkup.getAppointmentDate()
                 : checkup.getSuggestedDate();
-        if (target == null) {
-            LocalDate dueDate = PregnancyConfig.dueDate();
-            if (dueDate != null && checkup.getSuggestEndDay() != null) {
-                target = GestationUtils.dateOfGestationalDay(dueDate, checkup.getSuggestEndDay());
-            }
+        if (target == null && dueDate != null && checkup.getSuggestEndDay() != null) {
+            target = GestationUtils.dateOfGestationalDay(dueDate, checkup.getSuggestEndDay());
         }
         return target != null && target.isBefore(PregnancyTimeUtils.businessToday());
     }

@@ -36,7 +36,7 @@ public class SysConfig extends BaseEntity
 
     /** 参数键值 */
     @Excel(name = "参数键值")
-    @Schema(description = "参数键值", example = "skin-blue")
+    @Schema(description = "参数键值，可留空。编辑敏感参数时留空保留原值", example = "skin-blue")
     private String configValue;
 
     /** 系统内置（Y是 N否） */
@@ -104,14 +104,7 @@ public class SysConfig extends BaseEntity
         this.configKey = configKey;
     }
 
-    /**
-     * 参数键值
-     *
-     * <p>
-     * 不加 {@code @NotBlank}：敏感参数编辑时前端拿不到明文，编辑框留空代表「不修改」，
-     * 后端按原值沿用。新增时的非空校验放在 {@code SysConfigController#add} 里。
-     * </p>
-     */
+    /** 参数键值允许为空，编辑普通参数时提交空字符串可清空原值。 */
     @Size(min = 0, max = 2048, message = "参数键值长度不能超过2048个字符")
     public String getConfigValue()
     {
