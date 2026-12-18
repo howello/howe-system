@@ -29,6 +29,13 @@ howe:
   # 只想临时关掉可改日志级别：logging.level.com.howe.common.utils.http.HutoolHttpLogger
   http-log:
     enabled: ${HTTP_LOG_ENABLED:true}
+  # 异步任务线程池，核心线程数也用于定时任务线程池
+  thread-pool:
+    core-pool-size: 8
+    max-pool-size: 32
+    queue-capacity: 1000
+    # 非核心线程的空闲存活时间（秒）
+    keep-alive-seconds: 60
 
 # 开发环境配置
 server:
