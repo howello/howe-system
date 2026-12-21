@@ -13,7 +13,7 @@
 --   ai_image_asset  生成图资产（便于后续清理对象存储与统计）
 --
 -- 同时写入 ai.* 参数配置、四个后台菜单与按钮权限，
--- 以及 meal.* 一键 AI 的场景路由种子（需已有可用模型，否则跳过）。
+-- 以及点餐、App 发版和待产包的场景路由种子（需已有可用模型，否则跳过）。
 --
 -- 幂等：建表用 drop + create；参数与菜单先 delete 再 insert，可重复执行。
 -- 执行后请到「系统管理 > 参数设置」确认 ai.enabled 仍为关闭状态，
@@ -138,14 +138,14 @@ create table ai_image_asset (
 ) engine=innodb auto_increment=1 comment = 'AI 生成图资产表';
 
 -- ----------------------------------------------------------------------------
--- 6. 业务场景路由种子（meal.* 一键 AI / 新菜审核）
+-- 6. 业务场景路由种子（点餐 / App 发版 / 待产包）
 --
 -- 只做「有可用模型时的便利初始化」：ai_model 由后台录入，本脚本执行时若还没有
 -- 对应能力的启用模型，这几条 select 会插入 0 行，不影响脚本执行；之后可在
 -- 「AI 管理 > 场景路由」里手工维护。
--- 场景标识与 module-meal 代码里写死的常量一致，不要改名。
+-- 场景标识须与各业务模块传入网关的标识一致，不要改名。
 -- ----------------------------------------------------------------------------
-delete from ai_scene_route where scene in ('meal.dish.generate', 'meal.dish.audit', 'meal.dish.update', 'meal.dish.search', 'meal.dish.cover', 'app.version.log', 'meal.category.review', 'meal.order.prep', 'pregnancy.bag.identify');
+delete from ai_scene_route where scene in ('meal.dish.generate', 'meal.dish.audit', 'meal.dish.update', 'meal.dish.search', 'meal.dish.cover', 'app.version.log', 'meal.category.review', 'meal.order.prep');
 
 -- 对话补齐：优先名为 deepseek-flash 的对话模型，否则取首个启用的对话模型
 insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
@@ -211,24 +211,39 @@ where m.capability = 'IMAGE' and m.enabled = 1
 order by m.id asc
 limit 1;
 
--- 待产包物品识别：文本走 CHAT，截图走 VISION；无可用模型时不写入（接口降级为仅链接解析）
+-- 待产包场景路由（可单独重跑）：仅补缺失的场景与能力，保留已有配置和自定义场景名称。
+-- 新库录入并启用渠道与模型后，再单独执行本段。缺少对应能力时跳过，不写入无效模型 ID。
 insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
-select 'pregnancy.bag.identify', '待产包物品识别', 'CHAT', m.id,
-       '{"temperature":0.2,"maxTokens":1200,"timeoutMs":18000}', 1,
-       '待产包添加物品-文本与链接识别', 'admin', sysdate()
-from ai_model m
-where m.capability = 'CHAT' and m.enabled = 1
-order by (m.model_name = 'deepseek-flash') desc, m.id asc
-limit 1;
-
-insert into ai_scene_route (scene, scene_name, capability, primary_model_id, params, enabled, remark, create_by, create_time)
-select 'pregnancy.bag.identify', '待产包物品识别', 'VISION', m.id,
-       '{"temperature":0.2,"maxTokens":1200,"timeoutMs":20000}', 1,
-       '待产包添加物品-图片识别', 'admin', sysdate()
-from ai_model m
-where m.capability = 'VISION' and m.enabled = 1
-order by (m.model_name = 'deepseek-flash') desc, m.id asc
-limit 1;
+select seed.scene, coalesce(max(r.scene_name), seed.scene_name), seed.capability,
+       chosen.id, seed.route_params, 1, seed.remark, 'admin', current_timestamp
+from (
+    select 'pregnancy.bag.identify' as scene, '待产包物品识别' as scene_name, 'CHAT' as capability,
+           '{"temperature":0.2,"maxTokens":1200,"timeoutMs":18000}' as route_params, '待产包添加物品-文本与链接识别' as remark
+    union all
+    select 'pregnancy.bag.identify', '待产包物品识别', 'VISION',
+           '{"temperature":0.2,"maxTokens":1200,"timeoutMs":20000}', '待产包添加物品-图片识别'
+    union all
+    select 'pregnancy.bag.item', '待产包物品介绍与配图', 'CHAT',
+           '{"temperature":0.3,"maxTokens":600}', '待产包详情-物品介绍'
+    union all
+    select 'pregnancy.bag.item', '待产包物品介绍与配图', 'IMAGE',
+           '{"size":"1024*1024"}', '待产包详情-无商品主图和用户原图时生成示意图'
+) seed
+join (
+    -- 对话沿用 deepseek-flash 优先规则，其余按渠道优先级、模型 ID 选取。
+    select m.id, m.capability,
+           row_number() over (
+               partition by m.capability
+               order by case when m.capability = 'CHAT' and m.model_name = 'deepseek-flash' then 0 else 1 end,
+                        c.priority, m.id
+           ) as model_rank
+    from ai_model m
+    join ai_channel c on c.id = m.channel_id and c.enabled = 1
+    where m.enabled = 1 and m.capability in ('CHAT', 'VISION', 'IMAGE')
+) chosen on chosen.capability = seed.capability and chosen.model_rank = 1
+left join ai_scene_route r on r.scene = seed.scene
+group by seed.scene, seed.scene_name, seed.capability, chosen.id, seed.route_params, seed.remark
+having count(case when r.capability = seed.capability then 1 end) = 0;
 
 -- ----------------------------------------------------------------------------
 -- 7. 参数配置（ai.*）
