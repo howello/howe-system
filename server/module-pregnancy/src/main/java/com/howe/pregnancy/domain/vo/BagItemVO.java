@@ -1,5 +1,6 @@
 package com.howe.pregnancy.domain.vo;
 
+import com.howe.pregnancy.domain.dto.BagProduct;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -55,6 +56,12 @@ public class BagItemVO {
 
     @Schema(description = "识别参考价，仅供参考")
     private String referencePrice;
+
+    @Schema(description = "选定的商品与规格")
+    private BagProduct product;
+
+    @Schema(description = "原图文件 ID")
+    private String imageFileId;
 
     @Schema(description = "清单提供的物品介绍")
     private String introduction;

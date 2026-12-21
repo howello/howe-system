@@ -1,7 +1,11 @@
 package com.howe.pregnancy.service;
 
 import com.howe.pregnancy.domain.dto.BagItemIdentifyBody;
+import com.howe.pregnancy.domain.dto.BagProductQuery;
 import com.howe.pregnancy.domain.vo.BagItemIdentifyVO;
+import com.howe.pregnancy.domain.vo.BagProductCandidate;
+
+import java.util.List;
 
 /**
  * 待产包物品识别服务
@@ -20,4 +24,7 @@ public interface IPregBagIdentifyService {
      * @return 可编辑草稿；AI 不可用时返回链接解析结果与警告
      */
     BagItemIdentifyVO identify(BagItemIdentifyBody body);
+
+    /** 查询单个平台的候选列表。 */
+    List<BagProductCandidate> products(BagProductQuery body);
 }

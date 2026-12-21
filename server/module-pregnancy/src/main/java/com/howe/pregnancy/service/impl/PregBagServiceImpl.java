@@ -1,5 +1,6 @@
 package com.howe.pregnancy.service.impl;
 
+import com.alibaba.fastjson2.JSON;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.howe.common.utils.SecurityUtils;
 import com.howe.pregnancy.constant.PregnancyConstants;
@@ -7,11 +8,13 @@ import com.howe.pregnancy.domain.PregBag;
 import com.howe.pregnancy.domain.PregBagItem;
 import com.howe.pregnancy.domain.PregExpense;
 import com.howe.pregnancy.domain.dto.BagItemSaveBody;
+import com.howe.pregnancy.domain.dto.BagProduct;
 import com.howe.pregnancy.domain.vo.BagItemVO;
 import com.howe.pregnancy.domain.vo.BagVO;
 import com.howe.pregnancy.mapper.PregBagMapper;
 import com.howe.pregnancy.service.IPregBagService;
 import com.howe.pregnancy.service.IPregExpenseService;
+import com.howe.pregnancy.service.IPregFileService;
 import com.howe.pregnancy.service.IPregTaskService;
 import com.howe.pregnancy.util.PregnancyAccessGuard;
 import com.howe.pregnancy.util.PregnancyConfig;
@@ -21,6 +24,7 @@ import com.howe.pregnancy.util.PregnancyTimeUtils;
 import com.howe.pregnancy.util.RequestHashUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +57,10 @@ public class PregBagServiceImpl implements IPregBagService {
     private final IPregExpenseService expenseService;
 
     private final IPregTaskService taskService;
+
+    private final IPregFileService fileService;
+
+    private final ApplicationEventPublisher events;
 
     @Override
     public List<BagVO> listBags() {
@@ -109,6 +117,10 @@ public class PregBagServiceImpl implements IPregBagService {
                     body.getReferencePrice());
         }
 
+        String productJson = body.getProduct() == null ? null : JSON.toJSONString(body.getProduct());
+        if (productJson != null || body.getImageFileId() != null) {
+            hash = RequestHashUtils.hash(hash, productJson, body.getImageFileId());
+        }
         PregBagItem existing = bagMapper.selectItemByRequest(requestId);
         if (existing != null) {
             if (!hash.equals(existing.getRequestHash())) {
@@ -133,6 +145,14 @@ public class PregBagServiceImpl implements IPregBagService {
         item.setSourceUrl(normalizeSourceUrl(body.getSourceUrl()));
         item.setSourceImageUrl(normalizeSourceUrl(body.getSourceImageUrl()));
         item.setReferencePrice(parseReferencePrice(body.getReferencePrice()));
+        item.setProductJson(productJson);
+        if (body.getImageFileId() != null && item.getSourceImageUrl() == null) {
+            try {
+                item.setImageFileId(Long.valueOf(body.getImageFileId()));
+            } catch (NumberFormatException e) {
+                throw PregnancyException.invalid("图片文件ID格式不正确");
+            }
+        }
         item.setPrepared(Boolean.TRUE.equals(body.getPrepared()));
         item.setSortOrder(nextSortOrder(bagId));
         item.setActorUserId(actor);
@@ -140,6 +160,12 @@ public class PregBagServiceImpl implements IPregBagService {
         item.setRequestHash(hash);
         item.setCreateBy(SecurityUtils.getUsername());
         bagMapper.insertItem(item);
+        if (item.getImageFileId() != null) {
+            fileService.bind(PregnancyConstants.FILE_OWNER_BAG_ITEM, item.getId(), List.of(item.getImageFileId()));
+        }
+        if (item.getSourceImageUrl() != null) {
+            events.publishEvent(new BagProductImages.Copy(item.getId(), item.getSourceImageUrl()));
+        }
         applyExpense(item, body.getExpense());
         return toItemVO(bagMapper.selectItemById(item.getId()));
     }
@@ -186,7 +212,11 @@ public class PregBagServiceImpl implements IPregBagService {
         if (body.getSourceUrl() != null) {
             item.setSourceUrl(normalizeSourceUrl(body.getSourceUrl()));
         }
+        if (body.getProduct() != null) {
+            item.setProductJson(JSON.toJSONString(body.getProduct()));
+        }
         if (body.getSourceImageUrl() != null) {
+            item.setSourceImageChanged(true);
             item.setSourceImageUrl(normalizeSourceUrl(body.getSourceImageUrl()));
         }
         if (body.getReferencePrice() != null) {
@@ -196,6 +226,9 @@ public class PregBagServiceImpl implements IPregBagService {
         item.setUpdateBy(SecurityUtils.getUsername());
         if (bagMapper.updateItem(item) == 0) {
             throw PregnancyException.versionConflict();
+        }
+        if (item.isSourceImageChanged() && item.getSourceImageUrl() != null) {
+            events.publishEvent(new BagProductImages.Copy(id, item.getSourceImageUrl()));
         }
         applyExpense(item, body.getExpense());
         return toItemVO(bagMapper.selectItemById(id));
@@ -213,6 +246,7 @@ public class PregBagServiceImpl implements IPregBagService {
             throw PregnancyException.versionConflict();
         }
         // 删除物品时软删其费用并取消未完成生成任务
+        fileService.detachAll(PregnancyConstants.FILE_OWNER_BAG_ITEM, id);
         expenseService.deleteBySource(PregnancyConstants.EXPENSE_SOURCE_BAG_ITEM, id);
         taskService.cancelByBusiness(PregnancyConstants.TASK_ITEM_CONTENT, id);
     }
@@ -535,6 +569,8 @@ public class PregBagServiceImpl implements IPregBagService {
         vo.setBrand(item.getBrand());
         vo.setChannel(item.getChannel());
         vo.setPurchaseDate(PregnancyTimeUtils.formatDate(item.getPurchaseDate()));
+        vo.setProduct(JSON.parseObject(item.getProductJson(), BagProduct.class));
+        vo.setImageFileId(item.getImageFileId() == null ? null : item.getImageFileId().toString());
         vo.setSourceUrl(item.getSourceUrl());
         vo.setSourceImageUrl(item.getSourceImageUrl());
         vo.setReferencePrice(item.getReferencePrice() == null ? null

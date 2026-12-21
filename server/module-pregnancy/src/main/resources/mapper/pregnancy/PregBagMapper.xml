@@ -29,6 +29,8 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="sourceUrl"            column="source_url"/>
         <result property="sourceImageUrl"       column="source_image_url"/>
         <result property="referencePrice"       column="reference_price"/>
+        <result property="productJson"          column="product_json"/>
+        <result property="imageFileId"          column="image_file_id"/>
         <result property="sortOrder"            column="sort_order"/>
         <result property="prepared"             column="prepared"/>
         <result property="actorUserId"          column="actor_user_id"/>
@@ -52,7 +54,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <sql id="selectItemColumns">
         i.id, i.bag_id, i.seed_key, i.category, i.name, i.quantity, i.unit, i.purpose,
-        i.brand, i.channel, i.purchase_date, i.source_url, i.source_image_url, i.reference_price,
+        i.brand, i.channel, i.purchase_date, i.source_url, i.source_image_url, i.reference_price, i.product_json, i.image_file_id,
         i.sort_order, i.prepared, i.actor_user_id,
         i.ai_text, i.ai_image_key, i.current_content_task_id,
         i.request_id, i.request_hash, i.version,
@@ -132,12 +134,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             useGeneratedKeys="true" keyProperty="id">
         insert into preg_bag_item (
             bag_id, seed_key, category, name, quantity, unit, purpose, brand, channel, purchase_date,
-            source_url, source_image_url, reference_price,
+            source_url, source_image_url, reference_price, product_json, image_file_id,
             sort_order, prepared, actor_user_id, request_id, request_hash, version,
             create_by, create_time
         ) values (
             #{bagId}, #{seedKey}, #{category}, #{name}, #{quantity}, #{unit}, #{purpose},
-            #{brand}, #{channel}, #{purchaseDate}, #{sourceUrl}, #{sourceImageUrl}, #{referencePrice},
+            #{brand}, #{channel}, #{purchaseDate}, #{sourceUrl}, #{sourceImageUrl}, #{referencePrice}, #{productJson}, #{imageFileId},
             #{sortOrder}, #{prepared}, #{actorUserId},
             #{requestId}, #{requestHash}, 1, #{createBy}, now(3)
         )
@@ -154,7 +156,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             channel     = #{channel},
             purchase_date = #{purchaseDate},
             source_url  = #{sourceUrl},
-            source_image_url = #{sourceImageUrl},
+            <if test="sourceImageChanged">
+                source_image_url = #{sourceImageUrl},
+            </if>
+            product_json = #{productJson},
             reference_price = #{referencePrice},
             sort_order  = #{sortOrder},
             prepared    = #{prepared},
@@ -162,6 +167,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             update_by   = #{updateBy},
             update_time = now(3)
         where id = #{id} and version = #{version} and del_flag = '0'
+    </update>
+
+    <update id="replaceProductImage">
+        update preg_bag_item
+        set source_image_url = #{target}
+        where id = #{id} and binary source_image_url = #{original} and del_flag = '0'
     </update>
 
     <update id="updateAiContent">

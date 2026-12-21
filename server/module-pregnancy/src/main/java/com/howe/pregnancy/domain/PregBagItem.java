@@ -65,6 +65,15 @@ public class PregBagItem extends BaseEntity {
     @Schema(description = "识别参考价，仅供参考，不写入实付费用")
     private BigDecimal referencePrice;
 
+    /** 商品快照 */
+    private String productJson;
+
+    /** 保留的私有原图 */
+    private Long imageFileId;
+
+    /** 仅在显式编辑主图时写入，避免覆盖并发转存的结果 */
+    private boolean sourceImageChanged;
+
     @Schema(description = "排序")
     private Integer sortOrder;
 

@@ -234,6 +234,8 @@ create table preg_bag_item (
   source_url             varchar(2048)   default null            comment '商品链接',
   source_image_url       varchar(2048)   default null            comment '商品图地址（公网 https）',
   reference_price        decimal(12,2)   default null            comment '识别参考价，仅供参考',
+  product_json           json            default null            comment '选定商品、规格与参考价来源',
+  image_file_id          bigint unsigned default null            comment '保留的私有原图文件ID',
   sort_order             int             not null default 0      comment '排序',
   prepared               tinyint(1)      not null default 0      comment '是否已准备',
   actor_user_id          bigint          default null            comment '操作人账号ID',
@@ -434,3 +436,15 @@ select '孕期-商品页解析域名', 'pregnancy.bag.productHosts', '', 'N', '�
        '允许自动解析的商品页面域名，逗号分隔；留空只保存链接不抓取', 'N'
 from dual
 where not exists (select 1 from sys_config where config_key = 'pregnancy.bag.productHosts');
+
+insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
+select '孕期-聚推客推广者 ID', 'pregnancy.bag.jutuikePubId', '', 'N', '孕期', 'admin', sysdate(),
+       '待产包单件商品查询，留空停用该来源', 'Y'
+from dual
+where not exists (select 1 from sys_config where config_key = 'pregnancy.bag.jutuikePubId');
+
+insert into sys_config (config_name, config_key, config_value, config_type, param_type, create_by, create_time, remark, `sensitive`)
+select '孕期-源头淘 API Key', 'pregnancy.bag.yuantoutaoApiKey', '', 'N', '孕期', 'admin', sysdate(),
+       '待产包单件商品查询，留空停用该来源', 'Y'
+from dual
+where not exists (select 1 from sys_config where config_key = 'pregnancy.bag.yuantoutaoApiKey');

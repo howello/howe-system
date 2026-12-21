@@ -239,6 +239,11 @@ public class PregFileServiceImpl implements IPregFileService {
                 throw PregnancyException.resourceInUse("文件已属于其他业务记录");
             }
             assertTempManageable(file, roles);
+            if (PregnancyConstants.FILE_OWNER_BAG_ITEM.equals(ownerType)
+                    && (!PregnancyConstants.FILE_TEMP.equals(file.getState())
+                    || !accessGuard.currentUserId().equals(file.getUploaderUserId()))) {
+                throw PregnancyException.notFound();
+            }
             locked.add(file);
         }
         // 先解除本资源原有绑定，再按传入顺序重建

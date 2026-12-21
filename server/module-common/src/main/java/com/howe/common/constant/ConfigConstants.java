@@ -203,6 +203,12 @@ public class ConfigConstants {
     /** 孕期企微机器人凭证。 */
     public static final String PREGNANCY_WECOM_WEBHOOK_KEY = "pregnancy.wecom.webhookKey";
 
+    /** 待产包聚推客推广者 ID */
+    public static final String PREGNANCY_BAG_JUTUIKE = "pregnancy.bag.jutuikePubId";
+
+    /** 待产包源头淘查询密钥 */
+    public static final String PREGNANCY_BAG_YUANTOUTAO = "pregnancy.bag.yuantoutaoApiKey";
+
     /** 孕期企微通知总开关。 */
     public static final String PREGNANCY_WECOM_ENABLED = "pregnancy.wecom.enabled";
 
@@ -301,6 +307,8 @@ public class ConfigConstants {
             BOOK_APP_PUBLISH_TOKEN,
             BOOK_WEREAD_API_KEY,
             PREGNANCY_WECOM_WEBHOOK_KEY,
+            PREGNANCY_BAG_JUTUIKE,
+            PREGNANCY_BAG_YUANTOUTAO,
             TURNSTILE_SECRET_KEY)));
 
     /**

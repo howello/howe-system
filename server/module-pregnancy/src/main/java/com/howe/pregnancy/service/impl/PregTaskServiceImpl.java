@@ -430,7 +430,7 @@ public class PregTaskServiceImpl implements IPregTaskService {
             }
         }
 
-        if (imageKey == null) {
+        if (imageKey == null && item.getImageFileId() == null && item.getSourceImageUrl() == null) {
             try {
                 AiImageRequest request = AiImageRequest.builder()
                         .scene("pregnancy.bag.item")

@@ -1,6 +1,7 @@
 package com.howe.pregnancy.domain.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import lombok.Data;
 
 /**
@@ -50,6 +51,10 @@ public class BagItemUpdateBody {
 
     @Schema(description = "识别参考价；空字符串显式清空，省略不改")
     private String referencePrice;
+
+    @Schema(description = "选定的商品与规格")
+    @Valid
+    private BagProduct product;
 
     @Schema(description = "是否已准备")
     private Boolean prepared;

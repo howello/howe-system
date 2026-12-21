@@ -24,7 +24,8 @@ import java.util.Locale;
 /**
  * 商品页面受限解析
  *
- * <p>只解析参数配置 {@code pregnancy.bag.productHosts} 白名单内的 HTTPS 商品页，
+ * <p>淘宝固定短链只提取目标商品 ID。其余仅解析参数配置
+ * {@code pregnancy.bag.productHosts} 白名单内的 HTTPS 商品页，
  * 抓取标题、价格、主图与品牌等结构化信息。禁止自动跟随重定向；每一跳都重新
  * 校验协议、域名与公网解析。只接收 HTML，限制响应体大小，不发送 Cookie 或凭据。</p>
  *
@@ -45,6 +46,20 @@ public class ProductPageParser {
 
     /** 商品页解析结果 */
     public record ProductPageInfo(String name, String price, String imageUrl, String brand, String host) {
+    }
+
+    /** 淘宝分享短链仅访问固定域名的单个公开落地页，不跟随跳转、不执行脚本。 */
+    String taobaoId(String url) {
+        if (url == null || !url.matches("https://[em]\\.tb\\.cn/h\\.[A-Za-z0-9_-]+(?:\\?[^#]*)?")) {
+            return null;
+        }
+        try {
+            ParsedResponse response = fetch(RemoteFileGuard.validate(url));
+            return response == null ? null : BagShare.landingId(
+                    response.location != null ? response.location : response.html);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     /**
@@ -84,7 +99,7 @@ public class ProductPageParser {
                 return extract(response.html, current.getHost());
             }
         } catch (RuntimeException e) {
-            log.debug("商品页面解析失败：{}", e.getMessage());
+            log.debug("商品页面解析失败：{}", e.getClass().getSimpleName());
         }
         return null;
     }
@@ -114,9 +129,10 @@ public class ProductPageParser {
         try (HttpResponse response = HttpRequest.get(uri.toString())
                 .header(Header.USER_AGENT, "HowePregnancyBot/1.0")
                 .header(Header.ACCEPT, "text/html,application/xhtml+xml")
+                .disableCookie()
                 .setFollowRedirects(false)
                 .timeout(TIMEOUT_MS)
-                .execute()) {
+                .executeAsync()) {
             int status = response.getStatus();
             if (status >= 300 && status < 400) {
                 String location = response.header(Header.LOCATION);
@@ -135,7 +151,7 @@ public class ProductPageParser {
             }
             return new ParsedResponse(new String(body, java.nio.charset.StandardCharsets.UTF_8), null);
         } catch (IOException | RuntimeException e) {
-            log.debug("商品页面请求失败：{}", e.getMessage());
+            log.debug("商品页面请求失败：{}", e.getClass().getSimpleName());
             return null;
         }
     }
@@ -207,7 +223,7 @@ public class ProductPageParser {
         price = firstText(price, meta(document, "og:price:amount"));
         imageUrl = firstText(imageUrl, meta(document, "og:image"));
         brand = firstText(brand, meta(document, "product:brand"));
-        return StrUtil.isBlank(name) ? null : new ProductPageInfo(
+        return StrUtil.isBlank(name) || name.matches(".*(登录|验证|访问受限|页面不存在|安全检查).*") ? null : new ProductPageInfo(
                 trim(name, 200), normalizePrice(price), trim(imageUrl, 2048),
                 trim(brand, 200), host);
     }

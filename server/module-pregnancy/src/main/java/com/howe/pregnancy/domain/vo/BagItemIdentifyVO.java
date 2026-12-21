@@ -1,5 +1,6 @@
 package com.howe.pregnancy.domain.vo;
 
+import com.howe.pregnancy.domain.dto.BagProduct;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -35,7 +36,13 @@ public class BagItemIdentifyVO {
     @Schema(description = "品牌")
     private String brand;
 
-    @Schema(description = "购买渠道")
+    @Schema(description = "商品标题、规格与原链接标识")
+    private BagProduct product;
+
+    @Schema(description = "单独提取的淘口令，仅供本次查询")
+    private String token;
+
+    @Schema(description = "来源平台")
     private String channel;
 
     @Schema(description = "参考价，仅供参考")

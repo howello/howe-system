@@ -105,6 +105,10 @@ public interface PregBagMapper {
      */
     int updateItem(PregBagItem item);
 
+    /** 仅当物品仍使用原主图时写入转存地址。 */
+    int replaceProductImage(@Param("id") Long id, @Param("original") String original,
+                            @Param("target") String target);
+
     /**
      * 更新 AI 展示内容（仅当任务仍是当前任务时生效）
      *

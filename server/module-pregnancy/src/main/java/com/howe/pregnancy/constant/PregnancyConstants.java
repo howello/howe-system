@@ -92,6 +92,9 @@ public final class PregnancyConstants {
     /** 文件所有者：报告 */
     public static final String FILE_OWNER_REPORT = "REPORT";
 
+    /** 待产包私有原图 */
+    public static final String FILE_OWNER_BAG_ITEM = "BAG_ITEM";
+
     /** 任务类型：提醒 */
     public static final String TASK_REMINDER = "REMINDER";
 

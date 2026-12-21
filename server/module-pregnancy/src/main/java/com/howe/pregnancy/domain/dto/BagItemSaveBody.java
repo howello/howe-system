@@ -1,7 +1,9 @@
 package com.howe.pregnancy.domain.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -63,6 +65,14 @@ public class BagItemSaveBody {
 
     @Schema(description = "识别参考价，仅供参考")
     private String referencePrice;
+
+    @Schema(description = "选定的商品与规格")
+    @Valid
+    private BagProduct product;
+
+    @Schema(description = "要保留的临时原图 ID")
+    @Pattern(regexp = "[1-9][0-9]{0,18}")
+    private String imageFileId;
 
     @Schema(description = "是否已准备")
     private Boolean prepared;

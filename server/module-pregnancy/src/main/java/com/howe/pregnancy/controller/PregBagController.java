@@ -7,8 +7,10 @@ import com.howe.common.core.page.TableDataInfo;
 import com.howe.common.enums.BusinessType;
 import com.howe.pregnancy.domain.dto.BagItemIdentifyBody;
 import com.howe.pregnancy.domain.dto.BagItemSaveBody;
+import com.howe.pregnancy.domain.dto.BagProductQuery;
 import com.howe.pregnancy.domain.vo.BagItemIdentifyVO;
 import com.howe.pregnancy.domain.vo.BagItemVO;
+import com.howe.pregnancy.domain.vo.BagProductCandidate;
 import com.howe.pregnancy.domain.vo.BagVO;
 import com.howe.pregnancy.service.IPregBagIdentifyService;
 import com.howe.pregnancy.service.IPregBagService;
@@ -98,10 +100,17 @@ public class PregBagController extends BaseController {
      */
     @Operation(summary = "识别待产包物品",
             description = "文本、链接、图片至少一项；链接仅解析白名单商品页，AI 结果只回填空字段")
-    @Log(title = "孕期待产包", businessType = BusinessType.OTHER)
+    @Log(title = "孕期待产包", businessType = BusinessType.OTHER, isSaveRequestData = false, isSaveResponseData = false)
     @PostMapping("/bag-items/identify")
     public AjaxResult identify(@Valid @RequestBody BagItemIdentifyBody body) {
         return success(identifyService.identify(body));
+    }
+
+    /** 根据识别后的商品关键词查找单个平台的候选。 */
+    @Operation(summary = "待产包商品候选", description = "仅查询候选与参考价，不创建物品")
+    @PostMapping("/bag-items/products")
+    public AjaxResult products(@Valid @RequestBody BagProductQuery body) {
+        return success(identifyService.products(body));
     }
 
     /**
@@ -111,7 +120,7 @@ public class PregBagController extends BaseController {
      * @return 新建物品
      */
     @Operation(summary = "新增物品", description = "创建物品与金额字段；初始化物品不自动触发 AI")
-    @Log(title = "孕期待产包", businessType = BusinessType.INSERT)
+    @Log(title = "孕期待产包", businessType = BusinessType.INSERT, isSaveRequestData = false, isSaveResponseData = false)
     @PostMapping("/bag-items")
     public AjaxResult createItem(@Valid @RequestBody BagItemSaveBody body) {
         return success(bagService.createItem(body));
@@ -125,7 +134,7 @@ public class PregBagController extends BaseController {
      * @return 更新后的物品
      */
     @Operation(summary = "编辑物品", description = "金额字段省略不改、null 清除、0.00 保留零元明细")
-    @Log(title = "孕期待产包", businessType = BusinessType.UPDATE)
+    @Log(title = "孕期待产包", businessType = BusinessType.UPDATE, isSaveRequestData = false, isSaveResponseData = false)
     @PutMapping("/bag-items/{id}")
     public AjaxResult updateItem(@PathVariable("id") Long id,
                                  @Valid @RequestBody com.howe.pregnancy.domain.dto.BagItemUpdateBody body) {
